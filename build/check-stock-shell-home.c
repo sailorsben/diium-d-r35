@@ -19,6 +19,10 @@ static bool esc_pressed;
 static bool percent_case, solid_case, battery_sweep;
 static bool stock_case;
 static const uint16_t *stock_overlay_frame;
+static uint16_t submitted[PIXELS];
+static bool volume_case;
+static uint16_t *volume_chunk;
+static uint16_t game_pixels[224][264];
 
 static void capture(const char *name,const uint16_t *frame)
 {
@@ -65,17 +69,33 @@ static void *grid_find(void *handle,const char *name)
 }
 static void *grid_alloc(size_t bytes)
 {
+    if(volume_case && (grid_frame || bytes==256*224*2)) {
+        assert(!volume_chunk && bytes<=PIXELS*2);
+        return volume_chunk=malloc(bytes);
+    }
     assert(bytes==PIXELS*2 && !grid_frame);
     return grid_frame=malloc(bytes);
 }
 static void grid_free(void *pointer)
 {
+    if(volume_case && pointer==volume_chunk) { free(pointer); volume_chunk=NULL; return; }
     assert(pointer==grid_frame && waits>draws);
     free(pointer);
     grid_frame=NULL;
 }
 static void grid_draw(const void *pixels,unsigned w,unsigned h,size_t pitch)
 {
+    if(volume_case) {
+        assert(w==W && h==H && pitch==W*2 && waits>draws);
+        if(draws==0) memcpy(submitted,pixels,sizeof(submitted));
+        else if(draws==1) {
+            assert(pixels==volume_chunk && !memcmp(submitted,grid_frame,sizeof(submitted)));
+            assert(memcmp(submitted,pixels,sizeof(submitted)));
+            capture("home-volume",pixels);
+        } else assert(pixels==grid_frame && !memcmp(submitted,pixels,sizeof(submitted)));
+        ++draws;
+        return;
+    }
     assert(w==W && h==H && pitch==W*2 && pixels==grid_frame && waits>draws);
     ++draws;
     if(!power_case) check_battery(grid_frame,*(int *)0x1b9b28,percent_case);
@@ -117,6 +137,10 @@ static unsigned grid_joy(void)
 {
     assert(next_event<count);
     unsigned event=events[next_event++];
+    if(volume_case && (event==0x40000 || event==0x80000)) {
+        *(unsigned *)0x1b9ce4=event==0x40000?1:2;
+        return 0;
+    }
     if(event==0x10000) { power_regs[0x68/4]=8; power_right=false; next_view=1; event=0; }
     if(event==0x20000) { power_regs[0x68/4]=0; event=0; }
     if(power_case && (event==0x20 || event==0x80)) {
@@ -138,7 +162,21 @@ static void grid_cue(unsigned channel,const struct sound *cue)
 static void stock_submit(const void *frame,unsigned w,unsigned h,size_t pitch)
 {
     assert(frame==stock_overlay_frame && w==W && h==H && pitch==W*2);
+    memcpy(submitted,frame,sizeof(submitted));
     ++draws;
+}
+static void game_volume_submit(const void *frame,unsigned w,unsigned h,size_t pitch)
+{
+    assert(w==256 && h==224);
+    if(frame==game_pixels) { assert(pitch==sizeof(game_pixels[0]) && !volume_chunk); return; }
+    assert(frame==volume_chunk && pitch==512);
+    for(unsigned y=0;y<h;++y) for(unsigned x=0;x<w;++x)
+        if(x<582*w/640 || x>=628*w/640 || y<158*h/480 || y>=322*h/480)
+            assert(volume_chunk[y*w+x]==game_pixels[y][x]);
+    assert(volume_chunk[(270*h/480)*w+605*w/640]==0xfe49);
+    for(unsigned y=0;y<H;++y) for(unsigned x=0;x<W;++x)
+        submitted[y*W+x]=volume_chunk[(y*h/H)*w+x*w/W];
+    capture("game-volume",submitted);
 }
 static int grid_delay(unsigned us) { assert(us==20000); return 0; }
 static int grid_access(const char *path,int mode)
@@ -187,6 +225,7 @@ int main(int argc,char **argv)
     percent_case=argc==5 && !strcmp(argv[4],"percent");
     solid_case=argc==5 && !strcmp(argv[4],"solid");
     stock_case=theme;
+    volume_case=argc>=4 && !strcmp(argv[3],"volume");
     work=argv[2];
     map_vendor(argv[1]);
     patch(0x11ce0,(uintptr_t)fopen); patch(0x11f20,(uintptr_t)fclose);
@@ -210,6 +249,28 @@ int main(int argc,char **argv)
     *(unsigned *)0x199918=H;
     *(int *)0x1b9b28=1;
     ((void (*)(void))target(0x98174))();
+    if(volume_case) {
+        const unsigned keys[]={0,0x40000,0x80000,8};
+        *(int *)0x1998dc=6;
+        sequence(keys,4);
+        assert(dispatch(target(0x9846c))==5 && draws==3 && !volume_chunk && !grid_frame);
+        /* Optional local FF2 frame. The same checks work on a synthetic frame. */
+        char source[1024];
+        snprintf(source,sizeof(source),"%s/game-frame.rgb565",work);
+        FILE *f=fopen(source,"rb");
+        if(f) {
+            for(unsigned y=0;y<224;++y) assert(fread(game_pixels[y],2,256,f)==256);
+            fclose(f);
+        }
+        *(uintptr_t *)0x1be388=(uintptr_t)game_volume_submit;
+        void (*draw)(const void *,unsigned,unsigned,size_t)=(void *)0xa3438;
+        *(unsigned *)0x1b9ce4=1;
+        draw(game_pixels,256,224,sizeof(game_pixels[0]));
+        *(unsigned *)0x1b9ce4=2;
+        draw(game_pixels,256,224,sizeof(game_pixels[0]));
+        puts("PASS volume buttons wake idle Home and timeout restores every pixel");
+        return 0;
+    }
     if(stock_case) {
         unsigned (*key)(void)=(void *)target(0x89dc8);
         unsigned sequence_for_stock[]={0x20};
@@ -230,8 +291,8 @@ int main(int argc,char **argv)
             present(frame,W,H,W*2);
             overlay(frame,W);
             assert(*(int *)0x1b9b24==band);
-            check_battery(frame,band,percent_case);
-            assert(frame[26*W+560]==0x1234);
+            check_battery(submitted,band,percent_case);
+            assert(submitted[26*W+560]==0x1234 && frame[26*W+438]==0);
         }
         assert(draws==6);
         assert(frame[10*W+515]==0 && frame[43*W+580]==0);
@@ -245,8 +306,11 @@ int main(int argc,char **argv)
         memcpy(frame,art+offset,PIXELS*2);
         *(int *)0x1b9b28=1;
         present(frame,W,H,W*2);
-        check_battery(frame,1,percent_case);
-        capture("classic-carousel",frame);
+        check_battery(submitted,1,percent_case);
+        assert(!memcmp(frame,art+offset,PIXELS*2));
+        for(unsigned y=0;y<H;++y) for(unsigned x=0;x<W;++x)
+            if(x<370 || x>=440 || y<16 || y>=38) assert(submitted[y*W+x]==frame[y*W+x]);
+        capture("classic-carousel",submitted);
         free(art);
         free(frame);
         puts("PASS Classic hands off to the stock carousel and uses one icon with an optional estimate");

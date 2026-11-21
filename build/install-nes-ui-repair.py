@@ -25,6 +25,8 @@ EXIT_ART = "retro/d35-launcher1/exit-dialog.rgb565"
 EXIT_ART_SHA = "4003f2547ef182e057d9f5dd5b942195cb157a2f9cbb0db7b455c3d25e63f546"
 SAVE_FOCUS_PAYLOAD = ROOT / "build/save-focus-private/arm/vrtemu"
 SAVE_FOCUS_SHA = "442c893f9d797098e9e1076caecef7608d59cdc1ce762b2655d2b398a847979b"
+THEME_CONTROLS_PAYLOAD = ROOT / "build/theme-volume-private/release/vrtemu"
+THEME_CONTROLS_SHA = "a78e9c5ef2068f9ce160618e84087e6c633aad555ceb1690aac5a3d9892d38fd"
 TRACE = "retro/d35-launcher1/ff2-controls.log"
 PREVIOUS_TRACE = "retro/d35-launcher1/ff2-controls.previous.log"
 NES = "d8a9a87a8aabc6c290c887545247b907e2e48bd0a70f788c5f1a41db06d51fa6"
@@ -134,15 +136,18 @@ if __name__ == "__main__":
     builds.add_argument("--controls-monitor", action="store_true")
     builds.add_argument("--exit-dialog", action="store_true")
     builds.add_argument("--save-focus", action="store_true")
+    builds.add_argument("--theme-controls", action="store_true")
     parser.add_argument("--rearm-controls", action="store_true",
                         help="Retain the collected FF2 trace under a new name and enable the next capture")
     parser.add_argument("--return-archive", type=Path, help="Previously collected card return for input monitoring")
     args = parser.parse_args()
-    if args.return_archive and not (args.controls_monitor or args.exit_dialog):
-        parser.error("--return-archive requires --controls-monitor or --exit-dialog")
+    if args.return_archive and not (args.controls_monitor or args.exit_dialog or args.theme_controls):
+        parser.error("--return-archive requires --controls-monitor, --exit-dialog or --theme-controls")
     if args.rearm_controls and not args.exit_dialog:
         parser.error("--rearm-controls requires --exit-dialog")
-    if args.save_focus:
+    if args.theme_controls:
+        install(THEME_CONTROLS_PAYLOAD, SAVE_FOCUS_SHA, THEME_CONTROLS_SHA, "theme-controls", args.return_archive)
+    elif args.save_focus:
         install(SAVE_FOCUS_PAYLOAD, EXIT_SHA, SAVE_FOCUS_SHA, "save-focus")
     elif args.exit_dialog:
         install(EXIT_BUILD / "arm/vrtemu", CONTROLS_SHA, EXIT_SHA, "exit-dialog", args.return_archive,

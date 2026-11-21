@@ -44,6 +44,14 @@ static uint16_t display_canvas[640*480];
 static const char *input_replay;
 static unsigned active_pin, second_pin;
 
+static int viewport_access(const char *path,int mode)
+{
+    /* This fixture owns only the viewport receipt. The input fixture
+     * independently exercises the diagnostic writer and its contents. */
+    if(!strcmp(path,"/usr/retro/d35-launcher1/dpad-overlaps.log")) return 0;
+    return access(path,mode);
+}
+
 static int button_level(unsigned pin) { return pin!=active_pin && pin!=second_pin; }
 static unsigned no_usb(unsigned port) { (void)port; return 0; }
 
@@ -324,6 +332,29 @@ static void replay_state_input(void (*run)(void))
     assert((instruction>>24)==0xeb);
     int32_t displacement=(int32_t)(instruction<<8)>>6;
     void (*prepare)(void)=(void *)(uintptr_t)(0xa455c+displacement);
+    if(action && (!strcmp(action,"brush") || !strcmp(action,"brush-stock"))) {
+        void *(*memory)(unsigned)=dlsym(nes_core,"retro_get_memory_data");
+        assert(memory);
+        uint8_t *ram=memory(RETRO_MEMORY_SYSTEM_RAM), paths[2][101][4];
+        for(unsigned trial=0;trial<2;++trial) {
+            assert(restore(bytes,(size_t)length));
+            for(unsigned frame=0;frame<131;++frame) {
+                active_pin=frame<30?0:0x201;
+                second_pin=trial && frame>=46 && frame<48?0x202:0;
+                ((void (*)(void))0x1599c)();
+                prepare();
+                capture_frame=frame==130;
+                run();
+                if(frame>=30) memcpy(paths[trial][frame-30],ram+0x27,4);
+            }
+        }
+        bool same=!memcmp(paths[0],paths[1],sizeof(paths[0]));
+        assert(same==!strcmp(action,"brush"));
+        printf("FF2 Down path across 101 frames with a two-frame Left brush: %s\n",
+               same?"identical":"diverged");
+        free(bytes);
+        return;
+    }
     if(action && !strcmp(action,"dpad")) {
         replay_dpad(run,prepare,restore,bytes,(size_t)length);
         free(bytes);
@@ -409,7 +440,7 @@ int main(int argc, char **argv)
     patch(0x11d34,(uintptr_t)open_nes_core);
     patch(0x12010,(uintptr_t)resolve_nes);
     patch(0x11ce0,(uintptr_t)open_nes_rom);
-    patch(0x11e0c,(uintptr_t)access);
+    patch(0x11e0c,(uintptr_t)viewport_access);
     patch(0x11f38,(uintptr_t)sprintf);
     patch(0x11d64,(uintptr_t)strcpy);
     patch(0x11f74,(uintptr_t)strcmp);

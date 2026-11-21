@@ -6,7 +6,7 @@
 #define UI_WIDTH VAR(0x199914,unsigned)
 #define UI_HEIGHT VAR(0x199918,unsigned)
 #define LED_STEP VAR(0x199ee0,int)
-#define VOLUME_STEP VAR(0x1998dc,int)
+#define VOLUME_STEP VAR(0x1998dc,volatile int)
 #define STOCK_VOLUME VAR(0x1b9b4c,volatile int)
 #define TIMER_HANDLE VAR(0x19958c,int)
 #define UI_WORKERS VAR(0x19bc18,volatile unsigned)
@@ -24,6 +24,8 @@ struct settings_screen {
     bool factory, reset_confirmed;
     unsigned factory_steps;
     const char *message;
+    unsigned shown_volume;
+    unsigned xml_lock;
 };
 #define SETTINGS VAR(0x1c4700,struct settings_screen)
 _Static_assert(sizeof(struct settings_screen)<=0x100, "settings screen reservation");
@@ -63,7 +65,7 @@ static void *read_stock_config(void)
     return tree;
 }
 
-static bool save_stock_level(const char *name, unsigned value)
+static bool write_stock_level(const char *name, unsigned value)
 {
     char path[384],tmp[400];
     if(!suffix(path,sizeof(path),WORK(),"/setting.xml") ||
@@ -89,6 +91,49 @@ static bool save_stock_level(const char *name, unsigned value)
     }
     FN(0xb103c,void,void *)(tree);
     return ok;
+}
+
+/* The key thread and both Settings screens edit the same stock XML. Read,
+ * change one attribute and replace the file as one serialized operation. */
+static void lock_stock_settings(void)
+{
+    while(__atomic_exchange_n(&SETTINGS.xml_lock,1,__ATOMIC_ACQUIRE))
+        FN(0x11f08,int,unsigned)(1000);
+}
+
+static bool save_stock_level(const char *name,unsigned value)
+{
+    lock_stock_settings();
+    bool saved=write_stock_level(name,value);
+    __atomic_store_n(&SETTINGS.xml_lock,0,__ATOMIC_RELEASE);
+    return saved;
+}
+
+static bool set_volume_level(unsigned level,bool from_keys)
+{
+    lock_stock_settings();
+    bool saved=write_stock_level("volume",level);
+    if(saved || from_keys) {
+        /* A hardware press already set the mixer before entering this
+         * function. Reapply only if a competing UI change overtook it. */
+        bool apply=!from_keys || STOCK_VOLUME!=(int)level;
+        VOLUME_STEP=STOCK_VOLUME=(int)level;
+        if(apply) FN(0x1258c,void,int)((int)level);
+    }
+    __atomic_store_n(&SETTINGS.xml_lock,0,__ATOMIC_RELEASE);
+    return saved;
+}
+
+ENTRY void save_hardware_volume(int level)
+{ if(level>=0 && level<=9) set_volume_level((unsigned)level,true); }
+
+ENTRY void save_classic_brightness(void)
+{ save_stock_level("brightness",bounded_level(LED_STEP,3)); }
+
+ENTRY void save_classic_language(void)
+{
+    FN(0x83c14,void,void)();
+    if(LOCALE<=10) save_stock_level("language",LOCALE);
 }
 
 static int settings_label(uint16_t *frame,unsigned x,unsigned y,unsigned size,uint16_t ink,
@@ -170,20 +215,20 @@ static void screen_header(uint16_t *frame,const char *title,int battery)
     settings_box(frame,0,430,640,431,0x328b);
 }
 
-static void settings_group(uint16_t *frame,unsigned y,const char *label)
+static void settings_group(uint16_t *frame,unsigned y,const char *label,unsigned gutter)
 {
     int end=settings_label(frame,24,y-12,21,S.classic?0xc6fc:0xc69b,label);
-    if(end>24 && end+14<582)
-        settings_box(frame,(unsigned)end+14,y+10,582,y+11,0x328b);
+    if(end>24 && (unsigned)end+14<582-gutter)
+        settings_box(frame,(unsigned)end+14,y+10,582-gutter,y+11,0x328b);
 }
 
-static void screen_row(uint16_t *frame,unsigned y,bool selected,bool divider,unsigned icon,const char *name)
+static void screen_row(uint16_t *frame,unsigned y,bool selected,bool divider,unsigned icon,const char *name,unsigned gutter)
 {
     if(selected) {
-        settings_box(frame,24,y+2,598,y+ROW_HEIGHT-2,settings_accent());
-        settings_box(frame,26,y+4,596,y+ROW_HEIGHT-4,S.classic?0x1a49:0x21ab);
+        settings_box(frame,24,y+2,598-gutter,y+ROW_HEIGHT-2,settings_accent());
+        settings_box(frame,26,y+4,596-gutter,y+ROW_HEIGHT-4,S.classic?0x1a49:0x21ab);
     } else if(divider) {
-        settings_box(frame,88,y+ROW_HEIGHT-1,582,y+ROW_HEIGHT,0x222a);
+        settings_box(frame,88,y+ROW_HEIGHT-1,582-gutter,y+ROW_HEIGHT,0x222a);
     }
     settings_icon(frame,36,y+(ROW_HEIGHT-SETTINGS_ICON_SIZE)/2,icon,selected);
     settings_label(frame,88,y+5,26,0xffff,name);
@@ -260,13 +305,13 @@ static void settings_footer(uint16_t *frame,const char *action,bool adjust,const
     }
 }
 
-static void screen_scroll(uint16_t *frame,unsigned top,unsigned count)
+static void screen_scroll(uint16_t *frame,unsigned top,unsigned count,unsigned gutter)
 {
     if(count<=VISIBLE_ROWS) return;
     unsigned height=SETTINGS_BOTTOM-SETTINGS_TOP, size=height*VISIBLE_ROWS/count;
     unsigned y=SETTINGS_TOP+(height-size)*top/(count-VISIBLE_ROWS);
-    settings_box(frame,615,SETTINGS_TOP,617,SETTINGS_BOTTOM,0x2a0a);
-    settings_box(frame,614,y,618,y+size,0x5b91);
+    settings_box(frame,615-gutter,SETTINGS_TOP,617-gutter,SETTINGS_BOTTOM,0x2a0a);
+    settings_box(frame,614-gutter,y,618-gutter,y+size,0x5b91);
 }
 
 static void settings_filename(uint16_t *frame,unsigned x,unsigned y,unsigned size,unsigned width,
@@ -303,33 +348,35 @@ static void draw_settings(void)
         "Frame skip","Language","Restore factory settings","Power off"};
     const char *const battery_styles[]={"Bars","Bars + %","Solid + %"};
     unsigned y=SETTINGS_TOP;
+    SETTINGS.shown_volume=hardware_volume();
+    unsigned gutter=!S.classic && (SETTINGS.row==ROW_VOLUME || SETTINGS.shown_volume)?56:0;
     for(unsigned i=0;i<VISIBLE_ROWS && SETTINGS.top+i<ROW_COUNT;++i) {
         unsigned row=SETTINGS.top+i;
         bool selected=row==SETTINGS.row;
         if(i==0 || row==ROW_VOLUME || row==ROW_FRAME_SKIP) {
-            settings_group(frame,y,row<ROW_VOLUME?"DISPLAY":row<ROW_FRAME_SKIP?"SOUND":"SYSTEM");
+            settings_group(frame,y,row<ROW_VOLUME?"DISPLAY":row<ROW_FRAME_SKIP?"SOUND":"SYSTEM",gutter);
             y+=GROUP_HEIGHT;
         }
         bool divider=row+1!=ROW_VOLUME && row+1!=ROW_FRAME_SKIP;
-        screen_row(frame,y,selected,divider,settings_row_icon[row],names[row]);
+        screen_row(frame,y,selected,divider,settings_row_icon[row],names[row],gutter);
         uint16_t ink=selected?settings_accent():0xbdf7;
         const char *value=NULL;
         if(row==ROW_BRIGHTNESS || row==ROW_VOLUME) {
             unsigned n=row==ROW_BRIGHTNESS?bounded_level(LED_STEP,3)+1:bounded_level(VOLUME_STEP,9);
             unsigned max=row==ROW_BRIGHTNESS?4:9;
             char level[]={'0'+n,'/','0'+max,0};
-            settings_label(frame,531,y+6,22,ink,level);
-            for(unsigned j=0;j<max;++j) {
-                unsigned x=405+112*j/max, next=405+112*(j+1)/max;
+            settings_label(frame,531-gutter,y+6,22,ink,level);
+            for(unsigned j=0;(row==ROW_BRIGHTNESS || S.classic) && j<max;++j) {
+                unsigned x=405-gutter+112*j/max, next=405-gutter+112*(j+1)/max;
                 settings_box(frame,x,y+22,next-3,y+30,j<n?ink:0x3aaf);
             }
             if(selected) {
-                settings_chevron(frame,383,y+19,false,ink);
-                settings_chevron(frame,577,y+19,true,ink);
+                settings_chevron(frame,(row==ROW_VOLUME && !S.classic?510:383)-gutter,y+19,false,ink);
+                settings_chevron(frame,577-gutter,y+19,true,ink);
             }
         } else if(row==ROW_MUSIC) {
             if(MUSIC.mode==MUSIC_MP3 && !MUSIC.unavailable) {
-                settings_filename(frame,387,y+7,23,181,ink,MUSIC.name);
+                settings_filename(frame,387-gutter,y+7,23,181,ink,MUSIC.name);
             } else value=music_value();
         }
         else if(row==ROW_THEME) value=S.classic?"Classic":"New";
@@ -338,20 +385,23 @@ static void draw_settings(void)
         else if(row==ROW_LANGUAGE) value=language_label(LOCALE);
         if(value) {
             unsigned *clip=(unsigned *)0x19bac4;
-            clip[2]=569;
-            settings_label(frame,387,y+7,23,ink,value);
+            clip[2]=569-gutter;
+            settings_label(frame,387-gutter,y+7,23,ink,value);
             clip[2]=640;
         }
         if(row!=ROW_BRIGHTNESS && row!=ROW_VOLUME)
-            settings_chevron(frame,577,y+19,true,selected?ink:0x5bf2);
+            settings_chevron(frame,577-gutter,y+19,true,selected?ink:0x5bf2);
         y+=ROW_HEIGHT;
     }
-    screen_scroll(frame,SETTINGS.top,ROW_COUNT);
+    screen_scroll(frame,SETTINGS.top,ROW_COUNT,gutter);
+    if(gutter) volume_meter(frame,640,480,bounded_level(VOLUME_STEP,9));
     const char *const actions[]={"Adjust brightness","Switch theme","Switch display","Adjust volume",
         "Choose music","Switch mode","Choose language","Review reset","Power off"};
     settings_footer(frame,actions[SETTINGS.row],SETTINGS.row==ROW_BRIGHTNESS ||
                    SETTINGS.row==ROW_VOLUME,SETTINGS.message);
+    HOME.volume_in_canvas=gutter!=0;
     DISP(frame,640,480,1280);
+    HOME.volume_in_canvas=false;
 }
 
 static unsigned settings_key_poll(unsigned *held)
@@ -436,11 +486,12 @@ static void music_picker(void)
         shutdown_wait()();
         int battery=HOME_BATTERY;
         screen_header(SETTINGS.frame,"Menu music",battery);
-        settings_group(SETTINGS.frame,SETTINGS_TOP,"CHOOSE A TRACK");
+        unsigned volume=hardware_volume();
+        settings_group(SETTINGS.frame,SETTINGS_TOP,"CHOOSE A TRACK",0);
         for(unsigned i=top;i<total && i<top+VISIBLE_ROWS;++i) {
             unsigned y=SETTINGS_TOP+GROUP_HEIGHT+(i-top)*ROW_HEIGHT;
             screen_row(SETTINGS.frame,y,i==row,true,i==1?SETTINGS_MASK_MUTE:SETTINGS_MASK_MUSIC,
-                       i==0?"Start Line":i==1?"Off":"");
+                       i==0?"Start Line":i==1?"Off":"",0);
             bool active=i==0?MUSIC.mode==MUSIC_BUILTIN:i==1?MUSIC.mode==MUSIC_OFF:
                 MUSIC.mode==MUSIC_MP3 && !STRCMP(SETTINGS.tracks[i-2],MUSIC.name);
             if(active) settings_label(SETTINGS.frame,494,y+8,20,settings_accent(),"Selected");
@@ -448,14 +499,14 @@ static void music_picker(void)
             if(i>=2) settings_filename(SETTINGS.frame,88,y+5,26,active?394:495,
                                        0xffff,SETTINGS.tracks[i-2]);
         }
-        screen_scroll(SETTINGS.frame,top,total);
+        screen_scroll(SETTINGS.frame,top,total,0);
         if(!SETTINGS.track_count)
             settings_label(SETTINGS.frame,29,233,19,0xbdf7,"Add MP3s to retro/d35-launcher1/music");
         settings_footer(SETTINGS.frame,row==1?"Turn music off":"Play this track",false,error);
         DISP(SETTINGS.frame,640,480,1280);
         unsigned key;
         do { settings_idle(); key=settings_key_poll(&held); }
-        while(!key && battery==HOME_BATTERY);
+        while(!key && battery==HOME_BATTERY && volume==hardware_volume());
         if(!key) continue;
         error=NULL;
         if(key==0x4000) break;
@@ -493,19 +544,20 @@ static void language_picker(bool reload)
         shutdown_wait()();
         int battery=HOME_BATTERY;
         screen_header(SETTINGS.frame,"Language",battery);
-        settings_group(SETTINGS.frame,SETTINGS_TOP,"CHOOSE A LANGUAGE");
+        unsigned volume=hardware_volume();
+        settings_group(SETTINGS.frame,SETTINGS_TOP,"CHOOSE A LANGUAGE",0);
         for(unsigned i=top;i<count && i<top+VISIBLE_ROWS;++i) {
             unsigned y=SETTINGS_TOP+GROUP_HEIGHT+(i-top)*ROW_HEIGHT;
-            screen_row(SETTINGS.frame,y,i==row,true,SETTINGS_MASK_LANGUAGE,language_label(choices[i]));
+            screen_row(SETTINGS.frame,y,i==row,true,SETTINGS_MASK_LANGUAGE,language_label(choices[i]),0);
             if(choices[i]==LOCALE)
                 settings_label(SETTINGS.frame,494,y+8,20,settings_accent(),"Selected");
         }
-        screen_scroll(SETTINGS.frame,top,count);
+        screen_scroll(SETTINGS.frame,top,count,0);
         settings_footer(SETTINGS.frame,"Apply language",false,error);
         DISP(SETTINGS.frame,640,480,1280);
         unsigned key;
         do { settings_idle(); key=settings_key_poll(&held); }
-        while(!key && battery==HOME_BATTERY);
+        while(!key && battery==HOME_BATTERY && volume==hardware_volume());
         if(!key) continue;
         if(key==0x4000) return;
         if(key==0x10 && row) { --row; vesper_transition(1); }
@@ -555,17 +607,14 @@ static void adjust_level(unsigned row,int direction)
         SETTINGS.message="Backlight control unavailable";
         return;
     }
-    if(!save_stock_level(brightness?"brightness":"volume",(unsigned)next)) {
+    bool saved=brightness?save_stock_level("brightness",(unsigned)next):
+                          set_volume_level((unsigned)next,false);
+    if(!saved) {
         if(brightness) apply_brightness((unsigned)current);
         SETTINGS.message="Could not save settings";
         return;
     }
     if(brightness) LED_STEP=next;
-    else {
-        VOLUME_STEP=next;
-        STOCK_VOLUME=next;
-        FN(0x1258c,void,int)(next);
-    }
 }
 
 static bool launcher_factory_active(void)
@@ -647,7 +696,7 @@ static bool launcher_settings(bool from_classic)
             continue;
         }
         if(!key) {
-            if(SETTINGS.battery!=HOME_BATTERY) draw_settings();
+            if(SETTINGS.battery!=HOME_BATTERY || SETTINGS.shown_volume!=hardware_volume()) draw_settings();
             continue;
         }
         if(key!=0x10 && key!=0x40 && key!=0x80 && key!=0x20 &&
@@ -701,6 +750,7 @@ static bool launcher_settings(bool from_classic)
     }
     shutdown_wait()();
     own_menu_battery(false);
+    save_dpad_overlaps();
     return true;
 }
 

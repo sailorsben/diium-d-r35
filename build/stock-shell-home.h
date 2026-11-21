@@ -31,6 +31,10 @@ struct home_overlay {
     volatile bool own_battery;
     bool classic_home;
     struct nes_viewport nes;
+    uint16_t *volume_frame;
+    size_t volume_capacity;
+    void (*volume_wait)(void);
+    bool volume_in_canvas;
 };
 #define HOME VAR(0x1c4300,struct home_overlay)
 _Static_assert(sizeof(struct home_overlay)<=0x100, "home overlay reservation");
@@ -187,6 +191,7 @@ ENTRY int launcher_nes_load(const char *path,unsigned type)
     HOME.nes.active=true;
     open_chaos_rush_viewport(path);
     int result=stock_nes_load(path,type);
+    save_dpad_overlaps();
     HOME.nes.active=false;
     if(HOME.nes.trim_buffers) {
         HOME.nes.wait_display();
@@ -237,43 +242,135 @@ ENTRY void launcher_display_adc(uint16_t *frame,unsigned width)
     stock_display_adc(frame,width);
 }
 
-/* Paint the stock UI canvas before the display driver can copy or scale it.
- * The bundled driver's legacy frame-extend setter is a no-op. */
+/* The stock key thread sets the OSD flag to 1 while volume is visible and
+ * to 2 after its own timeout. The legacy painter can change 1 to 3. */
+static unsigned hardware_volume(void)
+{
+    if(S.applied_classic) return 0;
+    unsigned state=VAR(0x1b9ce4,const volatile unsigned);
+    if(state!=1 && state!=3) return 0;
+    int level=VAR(0x1998dc,const volatile int);
+    return 1+(level<0?0:level>9?9:(unsigned)level);
+}
+
+ENTRY void launcher_stock_osd(uint16_t *frame,unsigned width)
+{
+    if(S.applied_classic) FN(0x968c8,void,uint16_t *,unsigned)(frame,width);
+}
+
+/* Draw in display coordinates, including when the core supplies a smaller
+ * source image. The compact rail fills from the bottom, with nine detents. */
+static void volume_meter(uint16_t *pixels,unsigned w,unsigned h,unsigned level)
+{
+    unsigned left=582*w/640, right=628*w/640, top=158*h/480, bottom=322*h/480;
+    if(right<=left || bottom<=top) return;
+    for(unsigned y=top;y<bottom;++y) {
+        unsigned v=(y-top)*164/(bottom-top);
+        for(unsigned x=left;x<right;++x) {
+            unsigned u=(x-left)*46/(right-left);
+            unsigned dx=u<8?8-u:u>37?u-37:0, dy=v<8?8-v:v>155?v-155:0;
+            unsigned curve=dx*dx+dy*dy;
+            if(curve>64) continue;
+            uint16_t color=curve>48 || u==0 || u==45 || v==0 || v==163?0x53af:0x1127;
+            if(u>=16 && u<30 && v>=12 && v<118) {
+                unsigned band=(117-v)/12;
+                color=(117-v)%12<10?(band<level?0xfe49:0x3a8d):0x1127;
+            }
+            int row=(int)v-140;
+            unsigned dist=(unsigned)(row<0?-row:row);
+            if((u>=12 && u<17 && dist<=3) ||
+               (u>=17 && u<=22 && dist<=u-14)) color=0xf7bf;
+            if(level) {
+                if((dist<=4 && u==28-dist/2) ||
+                   (dist<=8 && u==33-dist/3)) color=0xf7bf;
+            } else if(u>=26 && u<=32 && (u-26==dist+3 || u+dist==29)) color=0xf7bf;
+            pixels[y*w+x]=color;
+        }
+    }
+}
+
+static const void *volume_overlay(const void *frame,unsigned w,unsigned h,size_t *pitch,unsigned level)
+{
+    /* The driver may still be reading the previous chunk. Retain one
+     * buffer and wait before reusing it. Never draw into a core's pixels. */
+    if(!frame || !w || !h || w>2048 || h>1024 || *pitch<2*w) return frame;
+    if(!HOME.volume_wait) HOME.volume_wait=shutdown_wait();
+    if(!HOME.volume_wait) return frame;
+    size_t bytes=w*h*2;
+    HOME.volume_wait();
+    if(bytes>HOME.volume_capacity) {
+        uint16_t *larger=FN(0x164abc,void *,size_t)(bytes);
+        if(!larger) return frame;
+        if(HOME.volume_frame) FN(0x164d58,void,void *)(HOME.volume_frame);
+        HOME.volume_capacity=bytes;
+        HOME.volume_frame=larger;
+    }
+    if(*pitch==2*w) COPY(HOME.volume_frame,frame,bytes);
+    else for(unsigned y=0;y<h;++y)
+        COPY(HOME.volume_frame+y*w,(const uint8_t *)frame+y*(*pitch),w*2);
+    *pitch=w*2;
+    volume_meter(HOME.volume_frame,w,h,level);
+    return HOME.volume_frame;
+}
+
+typedef void (*submit_frame_fn)(const void *,unsigned,unsigned,size_t);
+
+static __attribute__((noinline)) void submit_stock_header(submit_frame_fn submit,
+                                                         uint16_t *canvas,unsigned volume)
+{
+    enum { X=370,Y=16,W=70,H=22 };
+    uint16_t underlay[H][W];
+    void (*wait)(void)=shutdown_wait();
+    if(!wait) { submit(canvas,640,480,1280); return; }
+    wait();
+    for(unsigned y=0;y<H;++y) COPY(underlay[y],canvas+(Y+y)*640+X,W*2);
+    int battery=HOME_BATTERY;
+    home_battery_at(canvas,battery,-180);
+    HOME_PRESENTED_BATTERY=battery;
+    size_t pitch=1280;
+    const void *out=volume?volume_overlay(canvas,640,480,&pitch,volume-1):canvas;
+    submit(out,640,480,pitch);
+    wait();
+    for(unsigned y=0;y<H;++y) COPY(canvas+(Y+y)*640+X,underlay[y],W*2);
+}
+
 ENTRY void launcher_display_frame(const void *frame,unsigned w,unsigned h,size_t pitch)
 {
     if(launcher_factory_active()) return;
+    submit_frame_fn submit=VAR(0x1be388,submit_frame_fn);
+    if(!submit) return;
+    unsigned volume=hardware_volume();
+    if(!volume && HOME.volume_frame) {
+        HOME.volume_wait();
+        FN(0x164d58,void,void *)(HOME.volume_frame);
+        HOME.volume_frame=NULL;
+        HOME.volume_capacity=0;
+    }
     if(frame && frame==STOCK_UI_FRAME && w==640 && h==480 && pitch==1280 &&
        !HOME.own_battery && !S.game.core) {
-        uint16_t *canvas=STOCK_UI_FRAME;
-        int battery=HOME_BATTERY;
-        /* Stock lists put their ROM count at the right edge of this header. */
-        settings_box(canvas,358,10,448,43,0x08a4);
-        home_battery_at(canvas,battery,-180);
-        HOME_PRESENTED_BATTERY=battery;
+        submit_stock_header(submit,STOCK_UI_FRAME,volume);
+        return;
     }
-    typedef void (*submit_frame_fn)(const void *,unsigned,unsigned,size_t);
-    submit_frame_fn submit=VAR(0x1be388,submit_frame_fn);
-    if(submit) {
-        if(HOME.nes.active && frame && w && h && frame!=STOCK_UI_FRAME) {
-            if(HOME.nes.trim_buffers && w==NES_WIDTH && h==NES_FULL_HEIGHT &&
-               pitch==NES_WIDTH*sizeof(uint16_t)) {
-                /* The driver has at most one queued source. The other slot
-                 * is safe to fill before handing the next picture over. */
-                uint16_t *slot=HOME.nes.trim_buffers+HOME.nes.trim_slot*NES_TRIM_PIXELS;
-                COPY(slot,(const uint8_t *)frame+NES_EDGE_ROWS*pitch,
-                     NES_TRIM_PIXELS*sizeof(*slot));
-                HOME.nes.trim_slot^=1;
-                frame=slot;
-                h=NES_VISIBLE_HEIGHT;
-            }
-            if(!HOME.nes.width) {
-                HOME.nes.width=w;
-                HOME.nes.height=h;
-                HOME.nes.pitch=pitch;
-            }
+    if(HOME.nes.active && frame && w && h && frame!=STOCK_UI_FRAME) {
+        if(HOME.nes.trim_buffers && w==NES_WIDTH && h==NES_FULL_HEIGHT &&
+           pitch==NES_WIDTH*sizeof(uint16_t)) {
+            /* The driver has at most one queued source. The other slot
+             * is safe to fill before handing the next picture over. */
+            uint16_t *slot=HOME.nes.trim_buffers+HOME.nes.trim_slot*NES_TRIM_PIXELS;
+            COPY(slot,(const uint8_t *)frame+NES_EDGE_ROWS*pitch,
+                 NES_TRIM_PIXELS*sizeof(*slot));
+            HOME.nes.trim_slot^=1;
+            frame=slot;
+            h=NES_VISIBLE_HEIGHT;
         }
-        submit(frame,w,h,pitch);
+        if(!HOME.nes.width) {
+            HOME.nes.width=w;
+            HOME.nes.height=h;
+            HOME.nes.pitch=pitch;
+        }
     }
+    if(volume && !HOME.volume_in_canvas) frame=volume_overlay(frame,w,h,&pitch,volume-1);
+    submit(frame,w,h,pitch);
 }
 
 static void own_menu_battery(bool owned)
@@ -335,6 +432,7 @@ static unsigned home_move(unsigned cursor,unsigned key)
 
 ENTRY unsigned stock_home(void)
 {
+    save_dpad_overlaps();
     const unsigned expected=HOME_BYTES+HOME_TILES*HOME_LABEL_W*HOME_LABEL_H*2+4;
     HOME.type_open=HOME.inject_open=false;
     if(S.applied_classic) {
@@ -363,6 +461,7 @@ ENTRY unsigned stock_home(void)
     bool previous_power=power && (power[0x68/4]&8);
     unsigned cursor=HOME.selected<HOME_TILES?HOME.selected:0, mode=HOME_STAY;
     int battery=HOME_BATTERY;
+    unsigned volume=hardware_volume();
     own_menu_battery(true);
     unsigned (*joy)(void)=FN(0x86368,unsigned,void);
     /* Drain the key that closed a list before allowing another dispatch. */
@@ -408,7 +507,9 @@ ENTRY unsigned stock_home(void)
         }
         int charge=HOME_BATTERY;
         if(charge<0) FN(0x836b4,void,void)();
-        if(!S.power_frame && (redraw || charge!=battery)) {
+        unsigned current_volume=hardware_volume();
+        if(!S.power_frame && (redraw || charge!=battery || current_volume!=volume)) {
+            volume=current_volume;
             battery=charge;
             wait();
             home_compose(frame,base,cursor,battery);
@@ -418,6 +519,7 @@ ENTRY unsigned stock_home(void)
         if(mode==HOME_STAY) FN(0x11f08,int,unsigned)(20000);
     }
     HOME.selected=cursor;
+    save_dpad_overlaps();
     if(power) FN(0x11efc,int,void *,size_t)((void *)power,4096);
     wait();
     own_menu_battery(false);

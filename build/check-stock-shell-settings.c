@@ -332,6 +332,8 @@ int main(int argc,char **argv)
     patch(0x11ba8,(uintptr_t)strncmp);
     patch(0x11e3c,(uintptr_t)strstr);
     patch(0x11f38,(uintptr_t)sprintf);
+    patch(0x11b60,(uintptr_t)strtol); patch(0x11bfc,(uintptr_t)stpcpy);
+    patch(0x11db8,(uintptr_t)rewind);
     patch(0x11b48,(uintptr_t)fixed_time);
     patch(0x11fbc,(uintptr_t)_setjmp);
     patch(0x11ec0,(uintptr_t)longjmp);
@@ -349,6 +351,24 @@ int main(int argc,char **argv)
     *(int *)0x199ee0=2;
     *(int *)0x19958c=-1;
     *(unsigned *)0x1998d8=1;
+    if(argc==4 && !strcmp(argv[3],"saved-settings")) {
+        /* Reload the XML with the pinned ELF's real mui_LoadSetting. */
+        *(int *)0x1998dc=0;
+        *(int *)0x1b9b4c=0;
+        ((void (*)(void))target(0x98174))();
+        assert(*(int *)0x1998dc==6 && applied_volume==6 && *(int *)0x1b9b4c==6);
+        assert(*(int *)0x199ee0==3 && *(unsigned *)0x1998d8==1);
+        *(int *)0x199ee0=1;
+        ((void (*)(void))target(0x8e798))();
+        ((void (*)(int))target(0x12644))(7);
+        *(int *)0x199ee0=*(int *)0x1998dc=0;
+        ((void (*)(void))target(0x98174))();
+        assert(*(int *)0x199ee0==1 && *(int *)0x1998dc==7 && applied_volume==7);
+        file_contents("setting.xml","language=\"1\"");
+        file_contents("setting.xml","autorestore");
+        puts("PASS Classic brightness and hardware volume survive a fresh stock XML load");
+        return 0;
+    }
     if(real_font) {
         patch(0x81da0,(uintptr_t)load_stock_settings);
         static char locale_def[11][64];
@@ -361,6 +381,29 @@ int main(int argc,char **argv)
         ((void (*)(void))0x85a88)();
         assert(*(void **)0x1b9d14);
         *(int *)0x1b9b28=1;
+        if(!strcmp(argv[3],"volume-review")) {
+            void (*hardware)(int)=(void *)target(0x12644);
+            hardware(6);
+            assert(*(int *)0x1998dc==6);
+            const unsigned volume_keys[]={0,DOWN,DOWN,DOWN,LEFT,RIGHT,B};
+            capture_base="volume";
+            drive(volume_keys,sizeof(volume_keys)/sizeof(*volume_keys));
+            file_contents("setting.xml","volume=\"6\"");
+            file_contents("setting.xml","brightness=\"3\"");
+            file_contents("setting.xml","language=\"1\"");
+            const unsigned theme_keys[]={0,DOWN,A,0,B};
+            drive(theme_keys,sizeof(theme_keys)/sizeof(*theme_keys));
+            file_contents("d35-launcher1/d35-loader.cfg","0CS");
+            ((void (*)(void))target(0x98174))(); /* reboot in Classic */
+            patch(0x8dfe4,(uintptr_t)classic_dialog);
+            stock_options=classic_changing=true;
+            const unsigned back[]={8,0,A,0,B};
+            drive(back,sizeof(back)/sizeof(*back));
+            file_contents("d35-launcher1/d35-loader.cfg","0NS");
+            file_contents("setting.xml","volume=\"6\"");
+            puts("PASS hardware volume, Settings adjustment, saved Classic boot and return to New");
+            return 0;
+        }
         if(!strcmp(argv[3],"exit-review")) {
             capture_exit_review();
             return 0;

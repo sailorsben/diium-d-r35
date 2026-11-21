@@ -1,5 +1,17 @@
 # Changelog
 
+## Preserve the Classic header, share settings and stabilize the D-pad
+
+The battery now sits directly on the Classic artwork. New shows a vertical
+volume meter on the right when using the hardware buttons and while adjusting
+Volume in Settings. Classic, New and the hardware buttons share an atomic
+writer for the stock preferences.
+
+Menus follow the first held D-pad direction through an adjacent contact.
+Gameplay filters a brief second contact and passes sustained diagonals.
+A replay with the returned NES core, FF2 ROM and save reproduced the
+two-frame sidestep on the previous launcher and eliminated it on the candidate.
+
 ## Focus the first slot when Save State opens
 
 The first Save State frame highlights the upper-left slot, whether it is

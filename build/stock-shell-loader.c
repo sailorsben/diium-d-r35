@@ -79,6 +79,7 @@ struct overlay {
     uint8_t battery_style;
     uint8_t power_view;
     bool power_choice, power_dimmed;
+    unsigned presented_volume;
 #endif
 #endif
 };
@@ -89,6 +90,8 @@ _Static_assert(sizeof(struct overlay) <= 0x100, "overlay must fit reserved stora
 #ifdef D35_HOME_GRID
 static bool launcher_settings(bool from_classic);
 static bool launcher_settings_available(void);
+static void save_dpad_overlaps(void);
+static unsigned hardware_volume(void);
 static void settings_reset_text_clip(void);
 static void menu_button(uint16_t *frame,unsigned x,unsigned y,unsigned button);
 static void menu_blend_pixel(uint16_t *pixel,uint16_t ink,unsigned alpha)
@@ -209,7 +212,12 @@ static void snes_video(const void *data, unsigned w, unsigned h, size_t pitch)
     uint64_t began=s->audio?s->audio->now():0;
     const uint8_t *src=data;
     uint8_t *dst=(uint8_t *)s->pool+s->next*SLOT;
-    if(s->shown && s->w==w && s->h==h) {
+    bool repeat_allowed=true;
+#ifdef D35_HOME_GRID
+    unsigned volume=hardware_volume();
+    repeat_allowed=volume==S.presented_volume;
+#endif
+    if(repeat_allowed && s->shown && s->w==w && s->h==h) {
         const uint8_t *old=(uint8_t *)s->pool+(s->next^1)*SLOT;
         if(s->zoomed) old+=D35_STARFOX_FRAME_BYTES;
         unsigned y=0;
@@ -251,6 +259,9 @@ static void snes_video(const void *data, unsigned w, unsigned h, size_t pitch)
         d35_starfox_expand_strided((uint16_t *)dst,view,w);
     }
     FN(0xa3438, void, const void *, unsigned, unsigned, size_t)(dst,w,h,bytes);
+#ifdef D35_HOME_GRID
+    S.presented_volume=volume;
+#endif
     s->w=w; s->h=h; s->shown=1; s->next^=1; ++s->copies;
     s->presentation=D35_SUBMITTED_PICTURE;
 measured:
@@ -971,9 +982,9 @@ ENTRY void stock_settings_frame(uint16_t *p,unsigned w,unsigned h,size_t pitch)
         if(p && w==640 && h==480 && pitch==1280) {
             shutdown_wait()();
             settings_reset_text_clip();
-            menu_button(p,298,13,BUTTON_START);
+            menu_button(p,453,13,BUTTON_START);
             FN(0x85c94,int,void *,int,int,int,unsigned,const char *)(
-                p,335,-2,20,0xffff,"Launcher options");
+                p,490,-2,20,0xffff,"Launcher options");
         }
         DISP(p,w,h,pitch);
         return;

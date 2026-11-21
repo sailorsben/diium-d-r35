@@ -1,5 +1,40 @@
 # Device findings
 
+**Classic battery, New volume and D-pad return (2026-11-21).** The stock UI
+submit hook filled a 90 × 33 rectangle with a flat color behind the battery.
+The new hook saves the header pixels, submits the selected battery style on
+the artwork, waits for the display worker, then restores the source. ARM
+frame captures on the original carousel artwork match every source pixel
+outside the badge. The ROM count retains its own space.
+
+The hardware key thread owns the volume level and on-screen timeout. New
+uses that state for its right-side meter on the grid, stock lists and game
+frames. Volume in Settings reserves a separate column. While compositing
+gameplay, the launcher uses a temporary chunk-backed frame and handles
+padded rows. The idle Home test checks that the timeout restores the entire
+image. Classic brightness, language, hardware volume and New Settings share
+one serialized XML update. The ARM tests switch themes in both directions
+and exercise the vendor's actual settings loader after changing levels.
+
+The returned card had the previous FF2 trace. Its nine overlapping pairs
+are described below. A standalone cardinal press is immediate. When a
+second axis joins a held cardinal, the physical pad keeps the first for
+60 ms in gameplay. A clean turn is immediate and a sustained diagonal
+passes through. Launcher navigation keeps its first axis throughout the
+overlap. USB directions bypass this treatment. Replaying Down with two
+frames of Left starting on held frame 16 in the first FF2 save changed the
+old launcher's field coordinates. On the candidate they matched Down alone
+through all 101 movement frames.
+
+For the next physical check, use the D-pad to walk and to navigate menus,
+then return to Home or use the normal Power Off dialog. The launcher saves
+the first 32 completed adjacent contacts to
+`retro/d35-launcher1/dpad-overlaps.log`. Rows record onset, duration, initial
+direction, combined directions, release and which input reader sampled the
+overlap. A later boot preserves the file. The raw contacts cannot identify
+thumb position or establish switch damage. Physical handling and the display
+on this revision still need a handheld run.
+
 **FF2 opens its party menu after Save State (2026-11-18).** The returned
 card has two FF2 states. The second state's thumbnail shows the world map,
 but its FCEUmm controller latch contains `0c` (Select and Start). Replaying

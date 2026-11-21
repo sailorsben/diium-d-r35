@@ -154,6 +154,9 @@ static void shutdown_confirm(void)
 {
     int (*command)(const char *)=FN(0x11d4c,int,const char *);
     shutdown_message(POWER_WORKING,"POWERING OFF","SECURING THE SD CARD","PLEASE WAIT");
+#ifdef D35_HOME_GRID
+    save_dpad_overlaps();
+#endif
     int status=command("/bin/sh " SHUTDOWN_SCRIPT);
     if(status==(2<<8)) {
         shutdown_message(POWER_PAUSED,"SHUTDOWN PAUSED","CHECK THE SD CARD ON PC","USE THE POWER BUTTON");

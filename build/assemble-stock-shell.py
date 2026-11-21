@@ -67,6 +67,7 @@ VESPER_PATCHES = {
 GRID_PATCHES = {
     0x15A74: (0xEBFFFF53, "input_escape_read"),
     0x15AA4: (0xEBFFFE34, "input_usb_read"),
+    0x863B8: (0xE49E0004, "input_menu_direction"),
     0xA4554: (0xEBFFFC3E, "input_game_frame"),
     0x91C18: (0xEB00528E, "save_first_frame"),
     0x91C30: (0xEBFFD1CC, "save_slot_prime"),
@@ -82,6 +83,7 @@ GRID_PATCHES = {
     0xA2FC8: (0xE92D4070, "launcher_environment"),
     0xA5058: (0xE92D4070, "launcher_nes_load"),
     0x13FC0: (0xEBFFFF9A, "stock_home_adc_overlay"),
+    0x13FD0: (0xEA020A3C, "launcher_stock_osd"),
     0x13E30: (0xE59F215C, "launcher_display_adc"),
     0xA6658: (0xE59FC024, "launcher_display_frame"),
     # Home enters immediately before the original main-menu dispatch.
@@ -134,6 +136,12 @@ PAUSE_PATCHES = {
     0x8F5C0: (0xE59FCE34, "controls_menu"),
 }
 SETTINGS_PATCHES = {
+    # The hardware key thread and both frontends share the atomic XML writer.
+    0x12644: (0xEB021006, "save_hardware_volume"),
+    0x8E4B0: (0xEBFFC9CD, "save_classic_language"),
+    0x8E4B4: (0xE59F1ADC, 0xEA000049),  # resume after old language XML write
+    0x8E798: (0xEBFFC913, "save_classic_brightness"),
+    0x8E79C: (0xE59F183C, 0xEA000041),  # resume after old brightness XML write
     0x8EA4C: (0xEBFFFC07, "launcher_language_picker"),
     0x96F48: (0xEBFFDAC8, "launcher_language_picker"),
     0x8918C: (0xEBFFFF33, "launcher_menu_mix"),
@@ -235,7 +243,7 @@ def assemble(vendor, core, out, native_audio=False, vesper=False, grid=False):
             delta = symbols[target] - address - 8
             if delta % 4 or not -(1 << 25) <= delta < 1 << 25:
                 raise ValueError(f"branch out of range: {target}")
-            branch = (0xEA000000 if address in (0x13E30, 0x85C94, 0x91050, 0x8F5C0, 0xA2FC8, 0xA5058, 0xA6658) else
+            branch = (0xEA000000 if address in (0x13E30, 0x13FD0, 0x85C94, 0x863B8, 0x91050, 0x8F5C0, 0xA2FC8, 0xA5058, 0xA6658) else
                       0xEB000000 if address in GRID_PATCHES or address==0x914AC else old & 0xFF000000)
             target = branch | ((delta >> 2) & 0xFFFFFF)
         struct.pack_into("<I", data, address-0x10000, target)

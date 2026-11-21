@@ -46,14 +46,16 @@ static const char *test_dir;
 static int save_result;
 static int test_access(const char *path,int mode)
 {
-    assert(!strcmp(path,"/usr/retro/d35-launcher1/ff2-controls.log") && !mode);
-    return access("ff2-controls.log",F_OK);
+    const char *name=strrchr(path,'/')+1;
+    assert((!strcmp(name,"ff2-controls.log") || !strcmp(name,"dpad-overlaps.log")) && !mode);
+    return access(name,F_OK);
 }
 static FILE *test_open(const char *path,const char *mode)
 {
     if(!strcmp(path,"/proc/sys/kernel/random/boot_id")) return fopen(path,mode);
     const char *name=strrchr(path,'/');
-    assert(name && (!strcmp(name,"/ff2-controls.log.tmp") || !strcmp(name,"/nes-viewport.log.tmp")));
+    assert(name && (!strcmp(name,"/ff2-controls.log.tmp") || !strcmp(name,"/nes-viewport.log.tmp") ||
+                    !strcmp(name,"/dpad-overlaps.log.tmp")));
     return fopen(name+1,mode);
 }
 static int test_rename(const char *a,const char *b)
@@ -113,6 +115,10 @@ static void check_capture(uintptr_t nested_loader)
     int (*launch)(const char *,unsigned)=(void *)0xa5058;
     const char *rom="/usr/003/Final Fantasy II - Chaos Rush 2.2b.nes";
     assert(launch(rom,5)==42 && access("ff2-controls.log",F_OK)<0);
+    FILE *dpad=fopen("dpad-overlaps.log","rb");
+    char diagnostic[2048]={0};
+    assert(dpad && fread(diagnostic,1,sizeof(diagnostic)-1,dpad)>0 && !fclose(dpad));
+    assert(strstr(diagnostic,"40 c0 80 3"));
     save_result=1;
     assert(launch(rom,5)==42);
     FILE *log=fopen("ff2-controls.log","rb");
@@ -145,10 +151,11 @@ int main(int argc,char **argv)
         memcpy(mapping+16*p,(void *)0x16b254,16*sizeof(unsigned));
     frame_input=(void *)(uintptr_t)target_of_call(0xa4554);
     unsigned *keys=(unsigned *)0x1b9b50,*game=(unsigned *)0x1bd670;
-    for(unsigned combination=0;combination<(1u<<15);++combination) {
+    for(unsigned combination=0;argc==3 && combination<(1u<<15);++combination) {
         unsigned physical=0;
         for(unsigned i=0;i<15;++i)
             if(combination&(1u<<i)) physical|=native[i];
+        sample(0); /* each exhaustive case starts with all contacts released */
         sample(physical);
         unsigned expected=physical&0xffff;
         unsigned menu=expected|((physical&ESC)?BOTH:0);
@@ -156,6 +163,25 @@ int main(int argc,char **argv)
         if(!(combination&(1u<<14)) || combination==(1u<<14))
             assert((read_pad(0)&0xfff)==((combination&0xfff)|
                    ((!repaired && (physical&ESC))?12:0)));
+    }
+    if(repaired) {
+        sample(0); sample(0x40); sample(0xc0|0x2000);
+        assert(*keys==0x2040 && *game==0x2040 && (read_pad(0)&0xf0)==0x20);
+        sample(0x40); sample(0xc0); sample(0x80);
+        assert(*keys==0x80 && *game==0x80);
+        sample(0); sample(0xc0);
+        assert(*keys==0xc0 && *game==0xc0);
+        unsigned (*menu)(void)=(void *)0x86368;
+        sample(0); menu();
+        sample(0x40); assert(menu()==0x40);
+        sample(0xc0); usleep(75000); sample(0xc0);
+        assert(*keys==0xc0 && *game==0xc0);
+        assert(menu()==0);
+        sample(0x80); assert(menu()==0x80);
+        usb[0]=0x80; sample(0x40); assert(*keys==0xc0 && *game==0xc0);
+        assert(menu()==0xc0);
+        usb[0]=0;
+        puts("PASS short adjacent contact, immediate turn, held and simultaneous diagonals, and USB");
     }
     sample(ESC);
     printf("Esc alone: menu=%x core(Start,Select)=%x\n",*keys,read_pad(0)&12);
@@ -170,7 +196,7 @@ int main(int argc,char **argv)
     usb[0]=0; mapping[3]=0x2000; mapping[8]=8;
     sample(ESC|0x10|0x2000);
     assert((*game&0xf0)==0x80 && (read_pad(0)&8) && !!(read_pad(0)&256)==!repaired);
-    puts("PASS 32768 physical combinations, USB players, rotated D-pad and custom mapping");
+    if(argc==3) puts("PASS 32768 physical combinations, USB players, rotated D-pad and custom mapping");
     if(argc==5) {
         test_dir=argv[4];
         check_capture(strtoul(argv[3],NULL,16));
