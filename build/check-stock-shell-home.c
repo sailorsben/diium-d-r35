@@ -1,13 +1,13 @@
-/* Execute the actual ARM hooks, with the display, joypad and power read mocked. */
+/* Exercise Home's display, navigation and Esc power shortcut. The physical
+ * switch is exercised through the shared scanner in check-stock-shell-power.h. */
 #define D35_STOCK_MENU_ENTRY stock_menu_fixture_main
 #include "check-stock-shell-menu.c"
 #include <setjmp.h>
 
 enum { W=640,H=480,PIXELS=W*H };
 static uint16_t *grid_frame;
-static unsigned draws, waits, confirms, unmaps, cue_calls, confirm_cues;
+static unsigned draws, waits, confirms, cue_calls, confirm_cues;
 static unsigned events[40], count, next_event;
-static uint32_t power_regs[4096/4];
 static bool power_case;
 static jmp_buf powered_off;
 static uint16_t *power_asset;
@@ -170,8 +170,10 @@ static unsigned grid_joy(void)
         *(unsigned *)0x1b9ce4=event==0x40000?1:2;
         return 0;
     }
-    if(event==0x10000) { power_regs[0x68/4]=8; power_right=false; next_view=1; event=0; }
-    if(event==0x20000) { power_regs[0x68/4]=0; event=0; }
+    if(power_case) {
+        if(event==9 && !esc_pressed) { power_right=false; next_view=1; }
+        esc_pressed=event==9;
+    }
     if(power_case && (event==0x20 || event==0x80)) {
         power_right=event==0x20;
         next_view=1;
@@ -213,17 +215,6 @@ static int grid_access(const char *path,int mode)
     assert(!strcmp(path,"/usr/retro/d35-launcher1/power-off.sh") && mode==4);
     return power_case?0:-1;
 }
-static int grid_open(const char *path,int flags)
-{ assert(!strcmp(path,"/dev/mem") && flags==0); return 123; }
-static long grid_map(void *address,size_t length,int protection,int flags,int fd,long offset)
-{
-    assert(!address && length==4096 && protection==1 && flags==1 && fd==123 &&
-           (uint32_t)offset==0xd0000000u);
-    return (long)power_regs;
-}
-static int grid_close(int fd) { assert(fd==123); return 0; }
-static int grid_unmap(void *p,size_t bytes)
-{ assert(p==power_regs && bytes==4096); ++unmaps; return 0; }
 static int grid_command(const char *command)
 {
     if(!strcmp(command,"/bin/sh /usr/retro/d35-launcher1/power-off.sh")) {
@@ -272,9 +263,7 @@ int main(int argc,char **argv)
     patch(0x157c8,(uintptr_t)grid_gpio);
     patch(0x164abc,(uintptr_t)grid_alloc); patch(0x164d58,(uintptr_t)grid_free);
     *(uintptr_t *)0x1be388=(uintptr_t)(stock_case?stock_submit:grid_draw);
-    patch(0x11da0,(uintptr_t)grid_open);
-    patch(0x11d70,(uintptr_t)grid_map); patch(0x11cd4,(uintptr_t)grid_close);
-    patch(0x11efc,(uintptr_t)grid_unmap); patch(0x11d4c,(uintptr_t)grid_command);
+    patch(0x11d4c,(uintptr_t)grid_command);
     patch(0x81da0,(uintptr_t)load_stock_settings);
     *(void **)0x1b81a8=&driver;
     *(unsigned *)0x1998d8=1;
@@ -422,15 +411,10 @@ int main(int argc,char **argv)
     puts("PASS missing grid art keeps New usable and reaches launcher Settings");
 
     power_case=true;
-    unsigned cancel[]={0,0x10000,0x20000,0x20,0x80,0x2000,8};
+    unsigned cancel[]={0,9,0,0x20,0x80,0x2000,8};
     sequence(cancel,7);
-    assert(dispatch(target(0x9846c))==5 && !confirms && unmaps==1 && !grid_frame);
-    unsigned esc_cancel[]={0,9,0,9,8};
-    esc_pressed=true;
-    sequence(esc_cancel,5);
-    assert(dispatch(target(0x9846c))==5 && !confirms && unmaps==2 && !grid_frame);
-    esc_pressed=false;
-    unsigned confirm[]={0,0x10000,0x20000,0x20,0x2000};
+    assert(dispatch(target(0x9846c))==5 && !confirms && !grid_frame);
+    unsigned confirm[]={0,9,0,0x20,0x2000};
     sequence(confirm,5);
     if(!setjmp(powered_off)) {
         dispatch(target(0x9846c));

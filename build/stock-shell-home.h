@@ -351,7 +351,8 @@ static __attribute__((noinline)) void submit_stock_header(submit_frame_fn submit
 
 ENTRY void launcher_display_frame(const void *frame,unsigned w,unsigned h,size_t pitch)
 {
-    if(launcher_factory_active()) return;
+    const void *modal=__atomic_load_n(&S.power_present,__ATOMIC_ACQUIRE);
+    if(launcher_factory_active() || (modal && frame!=modal)) return;
     submit_frame_fn submit=VAR(0x1be388,submit_frame_fn);
     if(!submit) return;
     unsigned volume=hardware_volume();
@@ -393,8 +394,8 @@ static void own_menu_battery(bool owned)
     HOME.own_battery=owned;
 }
 
-/* The same read-only status bit used by the stock power helper. Keep the
- * long-press helper and use a single mapping only while Home owns the UI. */
+/* The input thread samples the same read-only status bit as the stock
+ * long-press helper. The mapping lives for the launcher's lifetime. */
 static volatile uint32_t *home_power_map(void)
 {
     int (*open)(const char *,int,...)=FN(0x11da0,int,const char *,int,...);
@@ -445,6 +446,18 @@ static unsigned home_move(unsigned cursor,unsigned key)
     return cursor;
 }
 
+ENTRY void power_load_config(void)
+{
+    FN(0x83c14,void,void)();
+    if(!__atomic_load_n(&S.power_gpio,__ATOMIC_RELAXED) && shutdown_available()) {
+        volatile uint32_t *gpio=home_power_map();
+        if(gpio) {
+            S.power_down=(gpio[0x68/4]&8)!=0;
+            __atomic_store_n(&S.power_gpio,gpio,__ATOMIC_RELEASE);
+        }
+    }
+}
+
 ENTRY unsigned stock_home(void)
 {
     save_dpad_overlaps();
@@ -472,8 +485,7 @@ ENTRY unsigned stock_home(void)
     if(!frame) frame=STOCK_UI_FRAME;
     if(!frame) { FREE(base); return 5; }
 
-    volatile uint32_t *power=shutdown_available()?home_power_map():NULL;
-    bool previous_power=power && (power[0x68/4]&8);
+    S.power_underlay=frame;
     unsigned cursor=HOME.selected<HOME_TILES?HOME.selected:0, mode=HOME_STAY;
     int battery=HOME_BATTERY;
     unsigned volume=hardware_volume();
@@ -489,10 +501,9 @@ ENTRY unsigned stock_home(void)
         unsigned key=joy();
         held &= HOME_PAD;
         if(key&held) key=0;
-        bool down=power && (power[0x68/4]&8);
         bool esc=launcher_escape(key);
         bool redraw=false;
-        if(((down && !previous_power) || esc) && !S.power_frame && shutdown_available()) {
+        if(esc && !S.power_frame && shutdown_available()) {
             S.power_frame=frame;
             S.accept_held=(HOME_PAD&0x2000)!=0;
             shutdown_prepare_art();
@@ -530,12 +541,11 @@ ENTRY unsigned stock_home(void)
             home_compose(frame,base,cursor,battery);
             DISP(frame,HOME_WIDTH,HOME_HEIGHT,HOME_WIDTH*2);
         }
-        previous_power=down;
         if(mode==HOME_STAY) FN(0x11f08,int,unsigned)(20000);
     }
     HOME.selected=cursor;
     save_dpad_overlaps();
-    if(power) FN(0x11efc,int,void *,size_t)((void *)power,4096);
+    S.power_underlay=NULL;
     wait();
     own_menu_battery(false);
     if(allocated) FN(0x164d58,void,void *)(frame);

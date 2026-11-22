@@ -65,6 +65,14 @@ VESPER_PATCHES = {
     0x13984: (0xEB024B33, "vesper_update_detail"),
 }
 GRID_PATCHES = {
+    0x98178: (0xEBFFAEA5, "power_load_config"),
+    0x86368: (0xE92D4FF0, "power_menu_key"),
+    0xA43CC: (0xE5953000, "power_game_key"),
+    0xA4660: (0xEBFFDCE3, "power_pause_menu"),
+    0x91DB4: (0xEBFDFFC9, "power_thumbnail_append"),
+    0x9B72C: (0xEBFFAB0D, "power_igs_key"),
+    0x9B7C4: (0xEBFFAAE7, "power_igs_key"),
+    0x9AA70: (0xEB00234E, "input_save_slot"),
     0x15A74: (0xEBFFFF53, "input_escape_read"),
     0x15AA4: (0xEBFFFE34, "input_usb_read"),
     0x863B8: (0xE49E0004, "input_menu_direction"),
@@ -243,7 +251,7 @@ def assemble(vendor, core, out, native_audio=False, vesper=False, grid=False):
             delta = symbols[target] - address - 8
             if delta % 4 or not -(1 << 25) <= delta < 1 << 25:
                 raise ValueError(f"branch out of range: {target}")
-            branch = (0xEA000000 if address in (0x13E30, 0x13FD0, 0x85C94, 0x863B8, 0x91050, 0x8F5C0, 0xA2FC8, 0xA5058, 0xA6658) else
+            branch = (0xEA000000 if address in (0x13E30, 0x13FD0, 0x85C94, 0x86368, 0x863B8, 0x91050, 0x8F5C0, 0xA2FC8, 0xA5058, 0xA6658) else
                       0xEB000000 if address in GRID_PATCHES or address==0x914AC else old & 0xFF000000)
             target = branch | ((delta >> 2) & 0xFFFFFF)
         struct.pack_into("<I", data, address-0x10000, target)

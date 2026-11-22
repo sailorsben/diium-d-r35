@@ -342,6 +342,9 @@ static void route(void)
     puts("PASS custom MP3 picker, invalid file, loop, game close/resume, Off and bundled playback");
 }
 
+#ifdef D35_POWER_FIXTURE
+#include "check-stock-shell-power.h"
+#endif
 int main(int argc,char **argv)
 {
     assert(argc==3 || argc==4);
@@ -381,7 +384,10 @@ int main(int argc,char **argv)
     patch(0x11fbc,(uintptr_t)_setjmp);
     patch(0x11ec0,(uintptr_t)longjmp);
     patch(0x80bec,(uintptr_t)path); patch(0x12010,(uintptr_t)find);
-    patch(0x157c8,(uintptr_t)gpio); patch(0x86368,(uintptr_t)test_joy);
+    patch(0x157c8,(uintptr_t)gpio);
+#ifndef D35_POWER_FIXTURE
+    patch(0x86368,(uintptr_t)test_joy);
+#endif
     if(!real_font) patch(0x85c94,(uintptr_t)test_text);
     *(uintptr_t *)0x1be388=(uintptr_t)test_frame;
     patch(0x11da0,(uintptr_t)timer_open); patch(0x11d40,(uintptr_t)pwm);
@@ -423,6 +429,9 @@ int main(int argc,char **argv)
         ((void (*)(void))target(0x98174))();
         ((void (*)(void))0x85a88)();
         assert(*(void **)0x1b9d14);
+#ifdef D35_POWER_FIXTURE
+        return verify_global_power();
+#endif
         *(int *)0x1b9b28=1;
         if(!strcmp(argv[3],"classic-counter")) {
             check_classic_counter();

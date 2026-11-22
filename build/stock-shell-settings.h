@@ -586,11 +586,13 @@ ENTRY void launcher_language_picker(void)
     uint16_t *canvas=FN(0x164abc,void *,size_t)(HOME_BYTES);
     if(!canvas) return;
     SETTINGS.frame=canvas;
+    S.power_underlay=canvas;
     bool owned=HOME.own_battery;
     own_menu_battery(true);
     language_picker(false);
     shutdown_wait()();
     SETTINGS.frame=old;
+    S.power_underlay=NULL;
     own_menu_battery(owned);
     DISP(UI_FRAME,640,480,1280);
     FN(0x164d58,void,void *)(canvas);

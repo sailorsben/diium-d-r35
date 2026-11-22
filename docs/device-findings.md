@@ -1,5 +1,28 @@
 # Device findings
 
+**Physical power button, 2026-11-21.** Home previously polled the power status
+register only while displaying the New grid. The startup config hook now maps
+the same read-only register once. The input scanner latches its rising edge.
+The shared menu reader consumes taps on interactive screens. During play the
+stock pause predicate consumes the tap without changing the player's input.
+Both the standard and IGS pause routes use their native cleanup and slot picker.
+The launcher requests shutdown on the first menu poll after the core exits.
+
+The pinned stock state writer can return success after a failed allocation or
+file open. Save & Power Off checks the active core's serialization result,
+compresses its state, then flushes, syncs, closes and renames the temporary
+file. Standard slots include the stock-format thumbnail in the same write.
+IGS appends its own preview. Existing slot paths and direct-SNES core suffixes
+are preserved. Cancelling the picker or a failed save keeps the game loaded.
+
+ARM checks in both themes covered the power contact, button release, cancel,
+save, plain shutdown, failed serialization and failed file replacement.
+The slot fixture exercised first focus and the occupied-slot prompt. In a
+separate replay with the card's NES core and FF2, the stock loader restored
+all 2,048 bytes of work RAM from a shutdown state after 80 more frames of play.
+Physical acceptance requires a tap from a list and a running game, a reboot
+after Save & Power Off and loading that slot on the handheld.
+
 **Classic battery, New volume and D-pad return (2026-11-21).** The stock UI
 submit hook filled a 90 × 33 rectangle with a flat color behind the battery.
 The new hook saves the header pixels, submits the selected battery style on

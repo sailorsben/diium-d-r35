@@ -1,5 +1,12 @@
 # Changelog
 
+## Open Power Off from the launcher or a running game
+
+A tap of the physical power button opens the shutdown dialog in either theme.
+During play, the game pauses and offers Cancel, Save & Power Off and Power Off.
+Save & Power Off opens the regular slot picker. The launcher verifies serialization
+and the file write before letting the emulator exit and securing the card.
+
 ## Preserve the Classic header, share settings and stabilize the D-pad
 
 The battery now sits at the original upper-right position on the Classic

@@ -91,6 +91,12 @@ __attribute__((naked)) ENTRY void input_escape_read(void)
 __attribute__((used,noinline)) static unsigned input_usb(unsigned port,unsigned built_in)
 {
     unsigned usb=FN(0x1537c,unsigned,unsigned)(port);
+    volatile uint32_t *gpio=__atomic_load_n(&S.power_gpio,__ATOMIC_ACQUIRE);
+    if(gpio) {
+        bool down=(gpio[0x68/4]&8)!=0;
+        if(down && !S.power_down) __atomic_store_n(&S.power_pending,1,__ATOMIC_RELEASE);
+        S.power_down=down;
+    }
     unsigned contacts=(built_in&~INPUT_PAIR)|INPUT.pending_pair;
     unsigned sample=contacts|((usb&INPUT_PAIR)<<INPUT_USB_SHIFT)|INPUT_VALID;
     unsigned previous=__atomic_load_n(&INPUT.sample,__ATOMIC_RELAXED);
@@ -205,7 +211,7 @@ ENTRY unsigned input_slot_key(void)
 ENTRY int input_save_slot(const char *path)
 {
     input_menu_note(SAVE_CALL);
-    int result=stock_save_state(path);
+    int result=S.power_action==GAME_POWER_PICKING?power_save_slot(path):stock_save_state(path);
     if(result>0 && INPUT.tracing) INPUT.saved=true;
     input_menu_note(result>0?SAVE_OK:SAVE_ERROR);
     return result;

@@ -1,4 +1,4 @@
-/* Home and Settings share the same confirmed shutdown outside games and updates. */
+/* Shared confirmation artwork and the verified card-remount/poweroff sequence. */
 #define SHUTDOWN_SCRIPT "/usr/retro/d35-launcher1/power-off.sh"
 
 static bool shutdown_available(void)

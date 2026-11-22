@@ -42,6 +42,7 @@ static uint32_t scaler_input[5];
 static const void *scaler_source;
 static uint16_t display_canvas[640*480];
 static const char *input_replay;
+static const char *power_slot;
 static unsigned active_pin, second_pin;
 
 static int viewport_access(const char *path,int mode)
@@ -130,6 +131,7 @@ static void verify_scaler(const char *path)
 
 static FILE *open_nes_rom(const char *path,const char *mode)
 {
+    if(power_slot && !strncmp(path,power_slot,strlen(power_slot))) return fopen(path,mode);
     if(!strcmp(path,device_rom)) {
         assert(!strcmp(mode,"rb"));
         return fopen(rom_path,mode);
@@ -160,6 +162,7 @@ static int close_nes_file(FILE *file)
 
 static int publish_receipt(const char *old,const char *new)
 {
+    if(power_slot && !strcmp(new,power_slot)) return rename(old,new);
     assert(!strcmp(old,receipt_temp) && !strcmp(new,receipt_path) && receipt[0]);
     receipt_published=true;
     return 0;
@@ -332,6 +335,30 @@ static void replay_state_input(void (*run)(void))
     assert((instruction>>24)==0xeb);
     int32_t displacement=(int32_t)(instruction<<8)>>6;
     void (*prepare)(void)=(void *)(uintptr_t)(0xa455c+displacement);
+    if(power_slot) {
+        const char *writer=getenv("D35_POWER_WRITER");
+        void *zlib=dlopen("libz.so.1",RTLD_NOW);
+        assert(writer && zlib);
+        void *zip=dlsym(zlib,"compress"), *unzip=dlsym(zlib,"uncompress");
+        assert(zip && unzip);
+        patch(0x11b54,(uintptr_t)zip); patch(0x11bc0,(uintptr_t)unzip);
+        void *(*memory)(unsigned)=dlsym(nes_core,"retro_get_memory_data");
+        size_t (*memory_size)(unsigned)=dlsym(nes_core,"retro_get_memory_size");
+        assert(memory && memory_size && memory_size(RETRO_MEMORY_SYSTEM_RAM)>=2048);
+        uint8_t *ram=memory(RETRO_MEMORY_SYSTEM_RAM), saved[2048];
+        memcpy(saved,ram,sizeof(saved));
+        assert(((int (*)(const char *))strtoul(writer,NULL,16))(power_slot)==1);
+        for(unsigned frame=0;frame<80;++frame) { prepare(); run(); }
+        assert(memcmp(saved,ram,sizeof(saved)));
+        assert(((int (*)(const char *))0xa3944)(power_slot));
+        assert(!memcmp(saved,ram,sizeof(saved)));
+        capture_frame=1;
+        prepare();run();
+        puts("PASS restored all 2048 FF2 work RAM bytes using the stock NES load routine after 80 frames");
+        assert(!dlclose(zlib));
+        free(bytes);
+        return;
+    }
     if(action && (!strcmp(action,"brush") || !strcmp(action,"brush-stock"))) {
         void *(*memory)(unsigned)=dlsym(nes_core,"retro_get_memory_data");
         assert(memory);
@@ -426,6 +453,7 @@ int main(int argc, char **argv)
     core_path=argv[2];
     rom_path=argv[3];
     input_replay=getenv("D35_INPUT_REPLAY");
+    power_slot=getenv("D35_POWER_SLOT");
     map_vendor(argv[1]);
     patch(FRAME_FLASH,(uintptr_t)frame_flash);
     patch(KEY_MAPPING,(uintptr_t)key_mapping);

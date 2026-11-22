@@ -101,6 +101,7 @@ ENTRY unsigned launcher_pause_key(void)
     if(!PAUSE.menu || !pause_layout()) return FN(0x86368,unsigned,void)();
     uint16_t *frame=STOCK_UI_FRAME;
     unsigned key=launcher_menu_key();
+    if(S.power_from_game || S.power_action) return power_pause_action();
     input_menu_note(PAUSE_INPUT);
     if(PAUSE.reset_confirm) {
         if(!(HOME_PAD&0x2000)) PAUSE.accept_ready=true;
@@ -152,6 +153,8 @@ ENTRY unsigned launcher_pause_key(void)
             break;
         case 5: return 0x40; /* preserve the stock exit and cleanup path */
         }
+        if(S.power_action==GAME_POWER_EXIT || S.power_action==GAME_POWER_SAVE)
+            return power_pause_action();
         if(!result) {
             PAUSE.menu=false;
             return 0x2000;
@@ -224,6 +227,7 @@ ENTRY unsigned launcher_exit_key(void)
 {
     if(!PAUSE.menu || !pause_layout()) return FN(0x86368,unsigned,void)();
     unsigned key=settings_key_poll(&PAUSE.exit_held);
+    if(S.power_action==GAME_POWER_EXIT || S.power_action==GAME_POWER_SAVE) return 0x10;
     if(key==0x4000) return 0x10;
     if(key==0x2000) {
         PAUSE.exit_held|=key;
@@ -520,6 +524,7 @@ ENTRY int controls_menu(void)
     if(!controls_layout()) return stock_controls_body();
     uint16_t *frame=FN(0x164abc,void *,size_t)(HOME_BYTES);
     if(!frame) return 1;
+    S.power_underlay=frame;
     static const uint8_t up[]={CONTROL_PLAYER,CONTROL_PLAYER,CONTROL_PLAYER,
                                CONTROL_R1,CONTROL_L1,CONTROL_R1,CONTROL_X};
     static const uint8_t down[]={CONTROL_X,CONTROL_Y,CONTROL_X,CONTROL_B,
@@ -582,6 +587,7 @@ ENTRY int controls_menu(void)
         }
     }
     pause_wait();
+    S.power_underlay=NULL;
     FN(0x164d58,void,void *)(frame);
     return 1;
 }

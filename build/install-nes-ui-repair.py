@@ -27,6 +27,8 @@ SAVE_FOCUS_PAYLOAD = ROOT / "build/save-focus-private/arm/vrtemu"
 SAVE_FOCUS_SHA = "442c893f9d797098e9e1076caecef7608d59cdc1ce762b2655d2b398a847979b"
 THEME_CONTROLS_PAYLOAD = ROOT / "build/classic-battery-anchor-private/release/vrtemu"
 THEME_CONTROLS_SHA = "c295cde7ba9a6ee3096e8cd63fd2ac18faefacb3f23a7dde8fddb1931fe53af6"
+GLOBAL_POWER_PAYLOAD = ROOT / "build/global-power-private/verified/vrtemu"
+GLOBAL_POWER_SHA = "b1a85aa130e9ff41a06527f2ae4b7bbf5307923de1d89d0085c462cf1af9c653"
 TRACE = "retro/d35-launcher1/ff2-controls.log"
 PREVIOUS_TRACE = "retro/d35-launcher1/ff2-controls.previous.log"
 NES = "d8a9a87a8aabc6c290c887545247b907e2e48bd0a70f788c5f1a41db06d51fa6"
@@ -137,15 +139,20 @@ if __name__ == "__main__":
     builds.add_argument("--exit-dialog", action="store_true")
     builds.add_argument("--save-focus", action="store_true")
     builds.add_argument("--theme-controls", action="store_true")
+    builds.add_argument("--global-power", action="store_true")
     parser.add_argument("--rearm-controls", action="store_true",
                         help="Retain the collected FF2 trace under a new name and enable the next capture")
     parser.add_argument("--return-archive", type=Path, help="Previously collected card return for input monitoring")
     args = parser.parse_args()
-    if args.return_archive and not (args.controls_monitor or args.exit_dialog or args.theme_controls):
-        parser.error("--return-archive requires --controls-monitor, --exit-dialog or --theme-controls")
+    if args.return_archive and not (args.controls_monitor or args.exit_dialog or args.theme_controls or args.global_power):
+        parser.error("--return-archive requires a controls, exit-dialog, theme-controls or global-power build")
     if args.rearm_controls and not args.exit_dialog:
         parser.error("--rearm-controls requires --exit-dialog")
-    if args.theme_controls:
+    if args.global_power:
+        source = digest(CARD / TARGETS[0])
+        assert source in (SAVE_FOCUS_SHA, THEME_CONTROLS_SHA)
+        install(GLOBAL_POWER_PAYLOAD, source, GLOBAL_POWER_SHA, "global-power", args.return_archive)
+    elif args.theme_controls:
         install(THEME_CONTROLS_PAYLOAD, SAVE_FOCUS_SHA, THEME_CONTROLS_SHA, "theme-controls", args.return_archive)
     elif args.save_focus:
         install(SAVE_FOCUS_PAYLOAD, EXIT_SHA, SAVE_FOCUS_SHA, "save-focus")

@@ -80,6 +80,11 @@ struct overlay {
     uint8_t power_view;
     bool power_choice, power_dimmed;
     unsigned presented_volume;
+    volatile uint32_t *power_gpio;
+    uint16_t *power_underlay, *power_present;
+    unsigned power_pending;
+    bool power_down, power_from_game, power_in_pause, power_after_game;
+    uint8_t power_action;
 #endif
 #endif
 };
@@ -91,6 +96,10 @@ _Static_assert(sizeof(struct overlay) <= 0x100, "overlay must fit reserved stora
 static bool launcher_settings(bool from_classic);
 static bool launcher_settings_available(void);
 static void save_dpad_overlaps(void);
+enum game_power_action { GAME_POWER_NONE, GAME_POWER_SAVE, GAME_POWER_EXIT,
+                         GAME_POWER_PICKING, GAME_POWER_SAVED, GAME_POWER_ERROR, GAME_POWER_REOPEN };
+static unsigned power_pause_action(void);
+static int power_save_slot(const char *path);
 static unsigned hardware_volume(void);
 static void settings_reset_text_clip(void);
 static void menu_button(uint16_t *frame,unsigned x,unsigned y,unsigned button);
@@ -1245,4 +1254,5 @@ ENTRY void stock_menu_music(unsigned channel,const struct sound *original)
 #include "stock-shell-pause.h"
 #include "stock-shell-music.h"
 #include "stock-shell-settings.h"
+#include "stock-shell-global-power.h"
 #endif
