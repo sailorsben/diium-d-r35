@@ -210,7 +210,7 @@ static void screen_header(uint16_t *frame,const char *title,int battery)
     settings_box(frame,0,0,640,56,chrome);
     settings_box(frame,0,55,640,56,0x328b);
     settings_label(frame,24,8,32,0xffff,title);
-    home_battery(frame,battery);
+    home_battery_at(frame,battery,S.classic,false);
     settings_box(frame,0,430,640,480,chrome);
     settings_box(frame,0,430,640,431,0x328b);
 }

@@ -61,25 +61,39 @@ static void home_battery_text(uint16_t *frame,unsigned x,unsigned y,int state)
     }
 }
 
-static __attribute__((optimize("Os"))) void home_battery_at(uint16_t *frame,int state,int shift)
+/* DisplayADC places its 48 x 24 sprite at (570,2) on a 640-wide Classic
+ * frame. Align each chosen style's terminal to that sprite's right edge. */
+enum { CLASSIC_BATTERY_EDGE=618, CLASSIC_BATTERY_TOP=2 };
+static unsigned battery_top(bool classic)
+{ return classic?CLASSIC_BATTERY_TOP+1:16; }
+
+static unsigned battery_edge(bool classic,bool stock_canvas)
 {
-    const uint16_t ink=state<0 || state==4?0xfe11:S.applied_classic?0x8ddd:0x9dba;
+    if(classic) return CLASSIC_BATTERY_EDGE;
+    return (stock_canvas?440:620)-(S.battery_style==BATTERY_SOLID);
+}
+
+static __attribute__((optimize("Os"))) void home_battery_at(uint16_t *frame,int state,bool classic,bool stock_canvas)
+{
+    const uint16_t ink=state<0 || state==4?0xfe11:classic?0x8ddd:0x9dba;
     const bool numbered=S.battery_style!=BATTERY_BARS && state>=0 && state<=4;
     const bool solid=S.battery_style==BATTERY_SOLID;
-    const unsigned right=(solid?616:617)+shift, x=(solid?568:593)+shift;
+    const unsigned right=battery_edge(classic,stock_canvas)-3;
+    const unsigned x=right-(solid?(classic?45:48):24);
+    frame+=battery_top(classic)*HOME_WIDTH;
 
     if(solid) {
         const unsigned percentage=state==5?100:numbered?90-20*state:0;
         const unsigned charge=x+1+(right-x-2)*percentage/100;
-        const uint16_t rim=state==4?0xd54b:S.applied_classic?0x7cdc:0x7c91;
-        const uint16_t track=S.applied_classic?0x1a8b:0x1949;
-        const uint16_t fill=state==4?0x6a66:S.applied_classic?0x2b74:0x3351;
+        const uint16_t rim=state==4?0xd54b:classic?0x7cdc:0x7c91;
+        const uint16_t track=classic?0x1a8b:0x1949;
+        const uint16_t fill=state==4?0x6a66:classic?0x2b74:0x3351;
         static const uint8_t corner[]={3,1,1};
-        settings_box(frame,right,21,right+3,33,rim);
+        settings_box(frame,right,5,right+3,17,rim);
         for(unsigned row=0;row<22;++row) {
             unsigned cap=row<11?row:21-row;
             unsigned inset=cap<3?corner[cap]:0;
-            unsigned start=x+inset, end=right-inset, y=16+row;
+            unsigned start=x+inset, end=right-inset, y=row;
             settings_box(frame,start,y,end,y+1,rim);
             if(inset) {
                 menu_blend_pixel(frame+y*640+start-1,rim,6);
@@ -94,34 +108,33 @@ static __attribute__((optimize("Os"))) void home_battery_at(uint16_t *frame,int 
         }
     } else {
         const uint16_t inner=0x10c6;
-        settings_box(frame,right+1,24,right+3,29,ink);
-        settings_box(frame,x+2,20,right-2,33,ink);
-        settings_box(frame,x,22,x+2,31,ink);
-        settings_box(frame,right-2,22,right,31,ink);
-        settings_box(frame,x+1,21,right-1,32,inner);
-        menu_blend_pixel(frame+21*640+x+1,ink,12);
-        menu_blend_pixel(frame+21*640+right-2,ink,12);
-        menu_blend_pixel(frame+31*640+x+1,ink,12);
-        menu_blend_pixel(frame+31*640+right-2,ink,12);
+        settings_box(frame,right+1,8,right+3,13,ink);
+        settings_box(frame,x+2,4,right-2,17,ink);
+        settings_box(frame,x,6,x+2,15,ink);
+        settings_box(frame,right-2,6,right,15,ink);
+        settings_box(frame,x+1,5,right-1,16,inner);
+        menu_blend_pixel(frame+5*640+x+1,ink,12);
+        menu_blend_pixel(frame+5*640+right-2,ink,12);
+        menu_blend_pixel(frame+15*640+x+1,ink,12);
+        menu_blend_pixel(frame+15*640+right-2,ink,12);
         const unsigned bars=state<0?0:state==5?4:state>=3?1:4-state;
         for(unsigned i=0;i<bars;++i)
-            settings_box(frame,x+3+i*5,23,x+6+i*5,30,ink);
+            settings_box(frame,x+3+i*5,7,x+6+i*5,14,ink);
     }
-    if(numbered) home_battery_text(frame,solid?(x+right-BATTERY_TEXT_W)/2:
-                                  (unsigned)(551+shift),19,state);
+    if(numbered) home_battery_text(frame,solid?(x+right-BATTERY_TEXT_W)/2:x-42,3,state);
     if(state==5) {
         unsigned center=(x+right)/2;
         static const int8_t bolt[][2]={
             {1,3},{0,2},{-1,2},{-2,1},{-3,3},{-1,2},{-2,1},{-2,0},{-3,-1}
         };
         for(unsigned row=0;row<sizeof(bolt)/sizeof(*bolt);++row)
-            settings_box(frame,center+bolt[row][0],22+row,
-                         center+bolt[row][1],23+row,0xff8d);
+            settings_box(frame,center+bolt[row][0],6+row,
+                         center+bolt[row][1],7+row,0xff8d);
     }
 }
 
 static void home_battery(uint16_t *frame,int state)
-{ home_battery_at(frame,state,0); }
+{ home_battery_at(frame,state,S.applied_classic,false); }
 
 /* Keep the vendor's FC directory/state identity. Only its visible NES title
  * changes; replacing the shared platform string would redirect save paths. */
@@ -318,20 +331,22 @@ typedef void (*submit_frame_fn)(const void *,unsigned,unsigned,size_t);
 static __attribute__((noinline)) void submit_stock_header(submit_frame_fn submit,
                                                          uint16_t *canvas,unsigned volume)
 {
-    enum { X=370,Y=16,W=70,H=22 };
+    enum { W=70,H=22 };
+    bool classic=S.applied_classic;
+    unsigned left=battery_edge(classic,true)-W, top=battery_top(classic);
     uint16_t underlay[H][W];
     void (*wait)(void)=shutdown_wait();
     if(!wait) { submit(canvas,640,480,1280); return; }
     wait();
-    for(unsigned y=0;y<H;++y) COPY(underlay[y],canvas+(Y+y)*640+X,W*2);
+    for(unsigned y=0;y<H;++y) COPY(underlay[y],canvas+(top+y)*640+left,W*2);
     int battery=HOME_BATTERY;
-    home_battery_at(canvas,battery,-180);
+    home_battery_at(canvas,battery,classic,true);
     HOME_PRESENTED_BATTERY=battery;
     size_t pitch=1280;
     const void *out=volume?volume_overlay(canvas,640,480,&pitch,volume-1):canvas;
     submit(out,640,480,pitch);
     wait();
-    for(unsigned y=0;y<H;++y) COPY(canvas+(Y+y)*640+X,underlay[y],W*2);
+    for(unsigned y=0;y<H;++y) COPY(canvas+(top+y)*640+left,underlay[y],W*2);
 }
 
 ENTRY void launcher_display_frame(const void *frame,unsigned w,unsigned h,size_t pitch)

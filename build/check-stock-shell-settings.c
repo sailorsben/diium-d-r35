@@ -91,6 +91,49 @@ static void *controls_alloc(size_t bytes)
     return controls_canvas=malloc(bytes);
 }
 
+static void check_classic_counter(void)
+{
+    /* Use the clear, format and font routines used by the stock NES list.
+     * The rectangle, size and color are mui_LoadConfig's English defaults. */
+    unsigned *ui=(unsigned *)0x1998d8;
+    void *art=NULL;
+    int (*load)(void **,const char *)=(void *)0x82aa8;
+    assert(load(&art,"menu.raw") && art);
+    uint16_t *base=(uint16_t *)((char *)art+*(unsigned *)art);
+    ui[0x28/4]=(uintptr_t)art;
+    ui[0xbc/4]=510; ui[0xc0/4]=14; ui[0xc4/4]=630; ui[0xc8/4]=54;
+    ui[0xcc/4]=24; ui[0xd0/4]=0xffff; ui[0x13c/4]=8;
+    const unsigned pages[]={1,3,123};
+    for(unsigned i=0;i<3;++i) {
+        memcpy(settings,base,sizeof(settings));
+        ui[0x14/4]=i==2?8*98:0;
+        ui[0x18/4]=0; ui[0x24/4]=8*pages[i];
+        ((void (*)(void))0x85e2c)();
+        unsigned first=480,last=0,ink=0;
+        for(unsigned y=14;y<54;++y) for(unsigned x=510;x<630;++x)
+            if(settings[y*640+x]!=base[y*640+x]) {
+                if(y<first) first=y;
+                if(y>last) last=y;
+                ++ink;
+            }
+        assert(ink>30 && first>25);
+        capture_base="classic-count";
+        ((void (*)(const void *,unsigned,unsigned,size_t))0xa6658)(settings,640,480,1280);
+        char path[1024];
+        snprintf(path,sizeof(path),"%s/classic-count-%02u.rgb565",work,frames-1);
+        size_t bytes;
+        uint16_t *shown=(uint16_t *)read_data(path,&bytes);
+        assert(bytes==sizeof(settings));
+        assert(!memcmp(shown+26*640,settings+26*640,(480-26)*640*2));
+        assert(memcmp(shown,settings,26*640*2));
+        free(shown);
+        printf("PASS stock page counter %u/%u occupies rows %u-%u below the battery\n",
+               i==2?99:1,pages[i],first,last);
+    }
+    ui[0x28/4]=0;
+    free(art);
+}
+
 static void controls_free(void *pixels)
 {
     assert(controls_canvas && controls_canvas==pixels);
@@ -381,6 +424,10 @@ int main(int argc,char **argv)
         ((void (*)(void))0x85a88)();
         assert(*(void **)0x1b9d14);
         *(int *)0x1b9b28=1;
+        if(!strcmp(argv[3],"classic-counter")) {
+            check_classic_counter();
+            return 0;
+        }
         if(!strcmp(argv[3],"volume-review")) {
             void (*hardware)(int)=(void *)target(0x12644);
             hardware(6);

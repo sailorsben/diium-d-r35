@@ -32,24 +32,53 @@ static void capture(const char *name,const uint16_t *frame)
     assert(out && fwrite(frame,PIXELS*2,1,out)==1 && !fclose(out));
 }
 
+static void check_stock_anchor(void)
+{
+    char file[1024];
+    size_t size;
+    snprintf(file,sizeof(file),"%s/vendor-adc.raw",work);
+    void *sprite=read_data(file,&size);
+    assert(size==6*48*24*2);
+    *(void **)0x1b89fc=sprite;
+    *(unsigned *)0x1b81c0=W;
+    *(int *)0x19ba30=300;
+    *(int *)0x19ba20=0;
+    *(int *)0x1b9b28=1;
+    void (*stock_adc)(uint16_t *,unsigned)=(void *)0x13e30;
+    stock_adc(submitted,W);
+    unsigned x0=W,y0=H,x1=0,y1=0;
+    for(unsigned y=0;y<H;++y) for(unsigned x=0;x<W;++x) if(submitted[y*W+x]) {
+        if(x<x0) x0=x;
+        if(x>x1) x1=x;
+        if(y<y0) y0=y;
+        if(y>y1) y1=y;
+    }
+    assert(x0==570 && x1==617 && y0==2 && y1==25);
+    printf("Stock DisplayADC bounding box (%u,%u)-(%u,%u) inclusive\n",x0,y0,x1,y1);
+    free(sprite);
+}
+
 static void check_battery(const uint16_t *frame,int band,bool with_percentage)
 {
     uint16_t ink=band==4?0xfe11:theme?0x8ddd:0x9dba;
     bool numbered=(with_percentage || solid_case) && band<5;
-    unsigned shift=stock_case?180:0;
+    unsigned top=theme?3:16, tip=theme?617:solid_case?618:619;
+    unsigned left=solid_case?(theme?570:568):(theme?591:593);
+    unsigned center=(left+tip-2)/2;
+    frame+=top*W;
     if(solid_case) {
-        uint16_t rim=frame[16*W+592-shift];
-        assert(frame[27*W+568-shift]==rim && frame[27*W+618-shift]==rim);
-        assert(frame[21*W+618-shift]==rim && frame[32*W+618-shift]==rim);
-        assert(frame[20*W+618-shift]!=rim && frame[33*W+618-shift]!=rim && frame[27*W+619-shift]!=rim);
-        if(numbered) assert(frame[18*W+572-shift]!=frame[18*W+614-shift]);
+        uint16_t rim=frame[center];
+        assert(frame[11*W+left]==rim && frame[11*W+tip]==rim);
+        assert(frame[5*W+tip]==rim && frame[16*W+tip]==rim);
+        assert(frame[4*W+tip]!=rim && frame[17*W+tip]!=rim && frame[11*W+tip+1]!=rim);
+        if(numbered) assert(frame[2*W+left+4]!=frame[2*W+tip-4]);
     } else {
-        assert(frame[26*W+618-shift]==ink);
+        assert(frame[10*W+tip]==ink);
     }
     if(numbered) {
         unsigned light=0,blended=0;
-        unsigned origin=(solid_case?574:551)-shift;
-        for(unsigned y=19;y<35;++y)
+        unsigned origin=solid_case?center-18:left-42;
+        for(unsigned y=3;y<19;++y)
             for(unsigned px=origin;px<origin+36;++px) {
                 unsigned value=frame[y*W+px];
                 if(value==0xf7bf) ++light;
@@ -57,8 +86,8 @@ static void check_battery(const uint16_t *frame,int band,bool with_percentage)
             }
         assert(light>18 && blended>18);
     }
-    if(band==4 && !solid_case) assert(frame[24*W+596-shift]==ink);
-    if(band==5) assert(frame[26*W+(solid_case?592:605)-shift]==0xff8d);
+    if(band==4 && !solid_case) assert(frame[8*W+left+3]==ink);
+    if(band==5) assert(frame[10*W+center]==0xff8d);
 }
 
 static void grid_wait(void) { ++waits; }
@@ -228,6 +257,10 @@ int main(int argc,char **argv)
     volume_case=argc>=4 && !strcmp(argv[3],"volume");
     work=argv[2];
     map_vendor(argv[1]);
+    if(argc==4 && !strcmp(argv[3],"stock-anchor")) {
+        check_stock_anchor();
+        return 0;
+    }
     patch(0x11ce0,(uintptr_t)fopen); patch(0x11f20,(uintptr_t)fclose);
     patch(0x11b84,(uintptr_t)fseek); patch(0x11e84,(uintptr_t)ftell);
     patch(0x11ed8,(uintptr_t)malloc); patch(0x11ddc,(uintptr_t)fread);
@@ -309,7 +342,8 @@ int main(int argc,char **argv)
         check_battery(submitted,1,percent_case);
         assert(!memcmp(frame,art+offset,PIXELS*2));
         for(unsigned y=0;y<H;++y) for(unsigned x=0;x<W;++x)
-            if(x<370 || x>=440 || y<16 || y>=38) assert(submitted[y*W+x]==frame[y*W+x]);
+            if(x<(percent_case?549u:570u) || x>=618 || y<2 || y>=26)
+                assert(submitted[y*W+x]==frame[y*W+x]);
         capture("classic-carousel",submitted);
         free(art);
         free(frame);

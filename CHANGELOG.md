@@ -2,7 +2,8 @@
 
 ## Preserve the Classic header, share settings and stabilize the D-pad
 
-The battery now sits directly on the Classic artwork. New shows a vertical
+The battery now sits at the original upper-right position on the Classic
+artwork, above the ROM page count. New shows a vertical
 volume meter on the right when using the hardware buttons and while adjusting
 Volume in Settings. Classic, New and the hardware buttons share an atomic
 writer for the stock preferences.

@@ -982,9 +982,9 @@ ENTRY void stock_settings_frame(uint16_t *p,unsigned w,unsigned h,size_t pitch)
         if(p && w==640 && h==480 && pitch==1280) {
             shutdown_wait()();
             settings_reset_text_clip();
-            menu_button(p,453,13,BUTTON_START);
+            menu_button(p,298,13,BUTTON_START);
             FN(0x85c94,int,void *,int,int,int,unsigned,const char *)(
-                p,490,-2,20,0xffff,"Launcher options");
+                p,335,-2,20,0xffff,"Launcher options");
         }
         DISP(p,w,h,pitch);
         return;

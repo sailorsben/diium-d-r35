@@ -5,7 +5,12 @@ submit hook filled a 90 × 33 rectangle with a flat color behind the battery.
 The new hook saves the header pixels, submits the selected battery style on
 the artwork, waits for the display worker, then restores the source. ARM
 frame captures on the original carousel artwork match every source pixel
-outside the badge. The ROM count retains its own space.
+outside the badge. Running the unmodified firmware's DisplayADC on a 640 ×
+480 frame with its embedded battery sprite places it in columns 570–617 and
+rows 2–25. Classic aligns the selected battery style to the same right edge.
+The solid case fits within that footprint. On the same canvas the vendor
+page counter with the stock font draws 1/3 and 99/123 on rows 34–51.
+The Settings theme preview follows the selected theme immediately.
 
 The hardware key thread owns the volume level and on-screen timeout. New
 uses that state for its right-side meter on the grid, stock lists and game
