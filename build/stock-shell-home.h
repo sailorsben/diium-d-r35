@@ -34,7 +34,8 @@ struct home_overlay {
     uint16_t *volume_frame;
     size_t volume_capacity;
     void (*volume_wait)(void);
-    bool volume_in_canvas;
+    bool volume_in_canvas, wide_volume;
+    unsigned stock_volume;
 };
 #define HOME VAR(0x1c4300,struct home_overlay)
 _Static_assert(sizeof(struct home_overlay)<=0x100, "home overlay reservation");
@@ -136,24 +137,27 @@ static __attribute__((optimize("Os"))) void home_battery_at(uint16_t *frame,int 
 static void home_battery(uint16_t *frame,int state)
 { home_battery_at(frame,state,S.applied_classic,false); }
 
-/* Keep the vendor's FC directory/state identity. Only its visible NES title
- * changes; replacing the shared platform string would redirect save paths. */
-__attribute__((naked)) static int stock_launcher_text(void *frame __attribute__((unused)),
-                                                       int x __attribute__((unused)),
-                                                       int y __attribute__((unused)),
-                                                       int size __attribute__((unused)),
-                                                       unsigned ink __attribute__((unused)),
-                                                       const char *label __attribute__((unused)))
-{
-    __asm__ volatile("push {r4-r11, lr}\n\tldr pc, 1f\n\t1: .word 0x85c98");
-}
-
+/* The list headings and secondary platform label never carry file paths. */
 ENTRY int launcher_text(void *frame,int x,int y,int size,unsigned ink,
                         const char *label)
 {
-    if(HOME.type_open && HOME_TYPE==7 && label &&
-       label[0]=='F' && label[1]=='C' && !label[2]) label="NES";
-    return stock_launcher_text(frame,x,y,size,ink,label);
+    if(label && !STRCMP(label,"FC")) label="NES";
+    if(label && !STRCMP(label,"SFC")) label="SNES";
+    return FN(0x85c94,int,void *,int,int,int,unsigned,const char *)(frame,x,y,size,ink,label);
+}
+
+ENTRY int launcher_selected_title(uint16_t *frame,int x,int y,int size,unsigned ink,
+                                  const char *label)
+{
+    /* x moves during scrolling. Follow the fixed row clip instead. Leave
+     * the original glow and the favorite-star gutter outside the fill. */
+    const unsigned *clip=(const unsigned *)0x19bac4;
+    if(S.applied_classic && frame==STOCK_UI_FRAME && clip[0]==22 && clip[2]==298 &&
+       clip[1]>=58 && clip[3]<=480 && clip[3]>clip[1]+12) {
+        settings_box(frame,21,clip[1]+8,302,clip[3]+(clip[3]<480),0x21ab);
+        ink=0xffff;
+    }
+    return FN(0x85c94,int,void *,int,int,int,unsigned,const char *)(frame,x,y,size,ink,label);
 }
 
 /* FCEUmm defaults to a 240x224 overscan crop on this frontend. FF2's
@@ -322,7 +326,25 @@ static const void *volume_overlay(const void *frame,unsigned w,unsigned h,size_t
     else for(unsigned y=0;y<h;++y)
         COPY(HOME.volume_frame+y*w,(const uint8_t *)frame+y*(*pitch),w*2);
     *pitch=w*2;
-    volume_meter(HOME.volume_frame,w,h,level);
+    if(w==640 && h==480 && !HOME.wide_volume &&
+       (frame==STOCK_UI_FRAME || frame==S.power_underlay)) {
+        /* Use only the margin past the keyboard, slot border and scroll
+         * thumb. Leave a gap on both sides, including at the LCD edge. */
+        uint16_t *out=HOME.volume_frame;
+        settings_box(out,627,167,639,313,0x53af);
+        settings_box(out,628,168,638,312,0x1127);
+        for(unsigned i=0;i<9;++i)
+            settings_box(out,629,286-i*14,637,297-i*14,i<level?0xfe49:0x3a8d);
+        for(unsigned i=0;i<7;++i) {
+            if(level) {
+                if(i<4) settings_box(out,632+i,303-i,633+i,306+i,0xffff);
+                if(!i) settings_box(out,630,303,632,306,0xffff);
+            } else {
+                out[(301+i)*640+629+i]=0xffff;
+                out[(301+i)*640+635-i]=0xffff;
+            }
+        }
+    } else volume_meter(HOME.volume_frame,w,h,level);
     return HOME.volume_frame;
 }
 
@@ -333,14 +355,15 @@ static __attribute__((noinline)) void submit_stock_header(submit_frame_fn submit
 {
     enum { W=70,H=22 };
     bool classic=S.applied_classic;
-    unsigned left=battery_edge(classic,true)-W, top=battery_top(classic);
+    bool list=!pause_menu_active() && !S.power_in_pause;
+    unsigned left=battery_edge(classic,list)-W, top=battery_top(classic);
     uint16_t underlay[H][W];
     void (*wait)(void)=shutdown_wait();
     if(!wait) { submit(canvas,640,480,1280); return; }
     wait();
     for(unsigned y=0;y<H;++y) COPY(underlay[y],canvas+(top+y)*640+left,W*2);
     int battery=HOME_BATTERY;
-    home_battery_at(canvas,battery,classic,true);
+    home_battery_at(canvas,battery,classic,list);
     HOME_PRESENTED_BATTERY=battery;
     size_t pitch=1280;
     const void *out=volume?volume_overlay(canvas,640,480,&pitch,volume-1):canvas;
@@ -355,7 +378,7 @@ ENTRY void launcher_display_frame(const void *frame,unsigned w,unsigned h,size_t
     if(launcher_factory_active() || (modal && frame!=modal)) return;
     submit_frame_fn submit=VAR(0x1be388,submit_frame_fn);
     if(!submit) return;
-    unsigned volume=hardware_volume();
+    unsigned volume=S.power_frame?0:hardware_volume();
     if(!volume && HOME.volume_frame) {
         HOME.volume_wait();
         FN(0x164d58,void,void *)(HOME.volume_frame);
@@ -363,7 +386,8 @@ ENTRY void launcher_display_frame(const void *frame,unsigned w,unsigned h,size_t
         HOME.volume_capacity=0;
     }
     if(frame && frame==STOCK_UI_FRAME && w==640 && h==480 && pitch==1280 &&
-       !HOME.own_battery && !S.game.core) {
+       !HOME.own_battery) {
+        HOME.stock_volume=volume;
         submit_stock_header(submit,STOCK_UI_FRAME,volume);
         return;
     }
@@ -392,6 +416,16 @@ ENTRY void launcher_display_frame(const void *frame,unsigned w,unsigned h,size_t
 static void own_menu_battery(bool owned)
 {
     HOME.own_battery=owned;
+}
+
+/* Stock lists, pause and both slot grids can poll indefinitely without
+ * submitting a frame. Recompose from the clean canvas on a level edge. */
+static void refresh_stock_volume(void)
+{
+    if(!HOME.own_battery && !S.power_frame && !S.power_underlay &&
+       !S.power_from_game && STOCK_UI_FRAME && HOME.stock_volume!=hardware_volume() &&
+       VAR(0x199914,unsigned)==640 && VAR(0x199918,unsigned)==480)
+        DISP(STOCK_UI_FRAME,640,480,1280);
 }
 
 /* The input thread samples the same read-only status bit as the stock
@@ -486,6 +520,7 @@ ENTRY unsigned stock_home(void)
     if(!frame) { FREE(base); return 5; }
 
     S.power_underlay=frame;
+    HOME.wide_volume=true;
     unsigned cursor=HOME.selected<HOME_TILES?HOME.selected:0, mode=HOME_STAY;
     int battery=HOME_BATTERY;
     unsigned volume=hardware_volume();
@@ -546,6 +581,7 @@ ENTRY unsigned stock_home(void)
     HOME.selected=cursor;
     save_dpad_overlaps();
     S.power_underlay=NULL;
+    HOME.wide_volume=false;
     wait();
     own_menu_battery(false);
     if(allocated) FN(0x164d58,void,void *)(frame);

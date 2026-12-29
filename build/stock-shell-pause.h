@@ -11,13 +11,17 @@ struct pause_ui {
     uint16_t *thumb[PAUSE_SLOTS];
     bool replacement, accept_ready;
     int row;
-    bool menu, redraw_only, reset_confirm, reset_unavailable;
+    bool menu, redraw_only, reset_unavailable;
     unsigned exit_choice, exit_held;
     uint16_t *exit_background, *exit_art;
     bool save_wait_release;
+    unsigned files, loadable;
 };
 #define PAUSE VAR(0x1c4400,struct pause_ui)
 _Static_assert(sizeof(struct pause_ui)<=0x100, "pause UI reservation");
+
+static bool pause_menu_active(void) { return PAUSE.menu; }
+static bool confirm_change(int slot);
 
 static void pause_wait(void)
 {
@@ -47,7 +51,7 @@ static bool pause_layout(void)
     return PAUSE_WIDTH==640 && PAUSE_HEIGHT==480 && shutdown_wait();
 }
 
-static void pause_list(uint16_t *frame,unsigned row)
+static void pause_list(uint16_t *frame,unsigned row,bool picking)
 {
     static const char *const labels[]={"Resume","Save State","Load State","Controls","Reset Game","Exit"};
     uint16_t accent=S.applied_classic?0x8f5e:0xfe49;
@@ -57,7 +61,7 @@ static void pause_list(uint16_t *frame,unsigned row)
         unsigned y=76+57*i;
         settings_box(frame,20,y,218,y+48,i==row?0x21ab:0x1127);
         if(i==row) settings_box(frame,20,y,24,y+48,accent);
-        pause_label(frame,37,y+5,24,0xffff,labels[i]);
+        pause_label(frame,37,y+5,24,picking && i!=row?0x9d36:0xffff,labels[i]);
     }
 }
 
@@ -67,10 +71,10 @@ ENTRY void launcher_pause_frame(uint16_t *frame,unsigned w,unsigned h,size_t pit
         pause_wait();
         if(!PAUSE.menu) {
             PAUSE.row=0;
-            PAUSE.reset_confirm=PAUSE.reset_unavailable=false;
+            PAUSE.reset_unavailable=false;
         }
         PAUSE.menu=true;
-        pause_list(frame,(unsigned)PAUSE.row);
+        pause_list(frame,(unsigned)PAUSE.row,false);
         static const char *const help[][2]={
             {"Resume","Go back to the game."},
             {"Save State","Choose a slot to save your progress."},
@@ -82,16 +86,14 @@ ENTRY void launcher_pause_frame(uint16_t *frame,unsigned w,unsigned h,size_t pit
         settings_box(frame,250,250,640,432,0x08a4);
         settings_box(frame,284,276,614,381,0x320c);
         settings_box(frame,285,277,613,380,0x1127);
-        const char *title=PAUSE.reset_confirm?"Reset this game?":
-                          PAUSE.reset_unavailable?"Reset unavailable":help[PAUSE.row][0];
-        const char *detail=PAUSE.reset_confirm?"A Reset     B Cancel":
-                           PAUSE.reset_unavailable?"The active core has no reset.":help[PAUSE.row][1];
+        const char *title=PAUSE.reset_unavailable?"Reset unavailable":help[PAUSE.row][0];
+        const char *detail=PAUSE.reset_unavailable?"The active core has no reset.":help[PAUSE.row][1];
         pause_label(frame,303,282,24,0xffff,title);
         pause_label(frame,303,319,17,0xa638,detail);
         settings_box(frame,0,432,640,480,0x10e6);
         pause_button_prompts(frame,25,441);
     }
-    DISP(frame,w,h,pitch);
+    if(!S.power_from_game) DISP(frame,w,h,pitch);
 }
 
 /* The outer stock loop owns game pause setup and teardown. It only needs
@@ -103,30 +105,6 @@ ENTRY unsigned launcher_pause_key(void)
     unsigned key=launcher_menu_key();
     if(S.power_from_game || S.power_action) return power_pause_action();
     input_menu_note(PAUSE_INPUT);
-    if(PAUSE.reset_confirm) {
-        if(!(HOME_PAD&0x2000)) PAUSE.accept_ready=true;
-        if(key==0x4000) {
-            PAUSE.reset_confirm=false;
-        } else if(key==0x2000 && PAUSE.accept_ready) {
-            void *core=STOCK_HANDLE;
-            void (*reset)(void)=core?SYM(core,"retro_reset"):NULL;
-            PAUSE.reset_confirm=false;
-            if(reset) {
-                settings_confirm_sound();
-                reset();
-                if(S.game.core==core) {
-                    S.game.phase=0;
-                    S.game.last[0]=S.game.last[1]=0;
-                    S.game.shown=0;
-                }
-                PAUSE.menu=false;
-                return 0x2000;
-            }
-            PAUSE.reset_unavailable=true;
-        } else return 0;
-        launcher_pause_frame(frame,640,480,1280);
-        return 0;
-    }
     if(key==0x4000 || (key==0x2000 && PAUSE.row==0)) {
         if(key==0x2000) settings_confirm_sound();
         PAUSE.menu=false;
@@ -148,8 +126,20 @@ ENTRY unsigned launcher_pause_key(void)
         case 2: result=FN(0x91050,int,void)(); break;
         case 3: result=FN(0x8f5c0,int,void)(); break;
         case 4:
-            PAUSE.reset_confirm=true;
-            PAUSE.accept_ready=false;
+            if(confirm_change(-1)) {
+                void *core=STOCK_HANDLE;
+                void (*reset)(void)=core?SYM(core,"retro_reset"):NULL;
+                if(!reset) { PAUSE.reset_unavailable=true; break; }
+                settings_confirm_sound();
+                reset();
+                if(S.game.core==core) {
+                    S.game.phase=0;
+                    S.game.last[0]=S.game.last[1]=0;
+                    S.game.shown=0;
+                }
+                PAUSE.menu=false;
+                return 0x2000;
+            }
             break;
         case 5: return 0x40; /* preserve the stock exit and cleanup path */
         }
@@ -189,6 +179,61 @@ static void pause_center(uint16_t *frame,int y,int size,uint16_t ink,const char 
 
 static void controls_shape(uint16_t *frame,unsigned x,unsigned y,unsigned w,unsigned h,
                            unsigned rounding,uint16_t edge,uint16_t fill);
+
+/* Keep the caller's cursor and preview intact. The dialog owns its own
+ * display buffer, including while a power prompt is nested above it. */
+static bool confirm_change(int slot)
+{
+    const uint16_t *source=STOCK_UI_FRAME;
+    if(!source || !pause_layout()) return false;
+    uint16_t *frame=FN(0x164abc,void *,size_t)(HOME_BYTES);
+    if(!frame) return false;
+    uint16_t *previous=S.power_underlay;
+    S.power_underlay=frame;
+    pause_wait();
+    for(unsigned i=0;i<640u*480;++i) frame[i]=(source[i]>>1)&0x7bef;
+    settings_box(frame,0,432,slot<0?640:274,480,0x0842);
+    char title[]="Overwrite slot 1?";
+    if(slot>=0) title[15]+=(char)slot;
+    bool yes=false, confirmed=false;
+    unsigned held=HOME_PAD|0x2000;
+    uint16_t edge=S.applied_classic?0x5c53:0x42ee;
+    for(;;) {
+        pause_wait();
+        settings_reset_text_clip();
+        controls_shape(frame,POWER_X,POWER_Y,POWER_W,POWER_H,12,edge,S.applied_classic?0x1167:0x10e6);
+        pause_center(frame,178,30,0xffff,slot<0?"Reset game?":title);
+        pause_center(frame,215,20,0xc69b,slot<0?"Unsaved progress will be lost.":
+                     "This replaces the existing save state.");
+        for(unsigned i=0;i<2;++i) {
+            const char *label=!i?"Cancel":slot<0?"Reset":"Overwrite";
+            int x=138+190*i;
+            controls_shape(frame,x,262,174,38,8,edge,S.applied_classic?0x19a8:0x1948);
+            pause_label(frame,x+(174-pause_measure(frame,22,label))/2,260,22,0xffff,label);
+        }
+        dialog_highlight(frame,yes?328:138,262,174,38);
+        pause_center(frame,287,17,0xc69b,"Left / Right   Choose       A   Confirm       B   Cancel");
+        unsigned key, volume=hardware_volume();
+        DISP(frame,640,480,1280);
+        do {
+            FN(0x11f08,int,unsigned)(16000);
+            key=settings_key_poll(&held);
+            if(volume!=hardware_volume()) {
+                volume=hardware_volume();
+                DISP(frame,640,480,1280);
+            }
+        } while(key!=0x2000 && key!=0x4000 && key!=0x20 && key!=0x80);
+        if(key==0x4000 || key==0x2000) {
+            confirmed=key==0x2000 && yes;
+            break;
+        }
+        yes=key==0x20;
+    }
+    pause_wait();
+    S.power_underlay=previous;
+    FN(0x164d58,void,void *)(frame);
+    return confirmed;
+}
 
 static void exit_fallback(uint16_t *frame)
 {
@@ -317,14 +362,25 @@ static void scale_thumbnail(uint16_t *dest,unsigned dw,unsigned dh,const uint16_
     }
 }
 
-/* r8 is the scanned slot, r9 points to its presence flag. Return NULL on the
- * replacement path because the stock loop then advances to the next slot. */
-static __attribute__((used)) FILE *load_slot(const char *path,const char *mode,unsigned slot,
+/* Both native loops advance on NULL. Only Load supplies a writable flag.
+ * Save must still protect an existing file even if no pixels decode. */
+static __attribute__((used)) FILE *read_slot(const char *path,const char *mode,unsigned slot,
                                             unsigned *present)
 {
     FILE *file=stock_state_fopen(path,mode);
-    if(!PAUSE.replacement || slot>=PAUSE_SLOTS) return file;
-    *present=0;
+    if(slot>=PAUSE_SLOTS || !(present?PAUSE.replacement:pause_layout())) return file;
+    if(present) {
+        PAUSE.files|=1u<<slot;
+        *present=0;
+    }
+    unsigned x,y;
+    uint16_t *frame=STOCK_UI_FRAME;
+    bool visible=frame && slot_rect(slot,&x,&y);
+    if(visible) {
+        settings_box(frame,x,y,x+86,y+60,0x10a4);
+        settings_text(frame,x+32,y+13,"NO",2,0xc69b);
+        settings_text(frame,x+2,y+33,"PREVIEW",2,0xc69b);
+    }
     if(!file) return NULL;
     uint32_t state_bytes;
     long size=-1;
@@ -336,12 +392,13 @@ static __attribute__((used)) FILE *load_slot(const char *path,const char *mode,u
          * appends zlib data for a fixed buffer whose leading pixels are
          * the configured preview rectangle. */
         unsigned long offset=4ul+state_bytes;
-        *present=1;
-        unsigned x,y;
+        if(present) {
+            *present=1;
+            PAUSE.loadable|=1u<<slot;
+        }
         size_t bytes=(size_t)size-offset;
-        if(bytes && bytes<=STOCK_THUMB_BYTES+4096 && preview_rect() && slot_rect(slot,&x,&y) &&
+        if(bytes && bytes<=STOCK_THUMB_BYTES+4096 && preview_rect() && visible &&
            !FSEEK(file,(long)offset,SEEK_SET)) {
-            uint16_t *frame=VAR(0x199910,uint16_t *);
             unsigned w=PAUSE_RECT[2], h=PAUSE_RECT[3];
             size_t out=STOCK_THUMB_BYTES;
             void *compressed=ALLOC(bytes);
@@ -350,8 +407,9 @@ static __attribute__((used)) FILE *load_slot(const char *path,const char *mode,u
                !FN(0x11bc0,int,void *,size_t *,const void *,size_t)(thumb,&out,compressed,bytes) &&
                out>=w*h*2) {
                 scale_thumbnail(frame+y*640+x,86,60,thumb,w,h);
-                PAUSE.thumb[slot]=thumb;
-            } else if(thumb) FREE(thumb);
+                if(present) { PAUSE.thumb[slot]=thumb; thumb=NULL; }
+            }
+            if(thumb) FREE(thumb);
             if(compressed) FREE(compressed);
         }
     }
@@ -361,7 +419,12 @@ static __attribute__((used)) FILE *load_slot(const char *path,const char *mode,u
 
 __attribute__((naked)) ENTRY void load_slot_probe(void)
 {
-    __asm__ volatile("mov r2, r8\n\tmov r3, r9\n\tb load_slot");
+    __asm__ volatile("mov r2, r8\n\tmov r3, r9\n\tb read_slot");
+}
+
+__attribute__((naked)) ENTRY void save_slot_probe(void)
+{
+    __asm__ volatile("mov r2, r5\n\tmov r3, #0\n\tb read_slot");
 }
 
 ENTRY void load_menu_copy(void *dest,const void *src,size_t bytes)
@@ -388,12 +451,28 @@ static bool draw_slot_focus(unsigned slot)
     return true;
 }
 
+static void slot_menu(uint16_t *frame,bool saving,int slot)
+{
+    if(!PAUSE.menu) return;
+    pause_list(frame,saving?1:2,true);
+    settings_box(frame,0,432,274,480,0x10e6);
+    if(slot>=0 && slot<PAUSE_SLOTS) {
+        char label[]="Slot 1";
+        label[5]+=(char)slot;
+        pause_label(frame,20,436,20,S.applied_classic?0x8f5e:0xfe49,label);
+        const char *action=saving?"A Save    B Back":
+            PAUSE.loadable&(1u<<slot)?"A Load    B Back":"B Back";
+        pause_label(frame,94,436,20,0xffff,action);
+    } else pause_label(frame,20,436,20,0xffff,"B Back");
+}
+
 static __attribute__((used)) bool save_open_frame(uint16_t *frame,unsigned w,unsigned h,size_t pitch)
 {
     bool focused=false;
     if(frame && frame==STOCK_UI_FRAME && w==640 && h==480 && pitch==1280 && pause_layout()) {
         pause_wait();
         focused=draw_slot_focus(0);
+        if(focused) slot_menu(frame,true,0);
     }
     DISP(frame,w,h,pitch);
     return focused;
@@ -407,8 +486,19 @@ __attribute__((naked)) ENTRY void save_first_frame(void)
                      "movne r5,#1\n\tmovne r10,#0\n\tpop {r4,pc}");
 }
 
-/* Stock discards one input poll on entry to the grid and again on entry to
- * its overwrite prompt. A held across either boundary must be released. */
+static __attribute__((used)) void save_redraw(uint16_t *frame,int slot)
+{
+    pause_wait();
+    slot_menu(frame,true,slot);
+    DISP(frame,PAUSE_WIDTH,PAUSE_HEIGHT,2*PAUSE_WIDTH);
+}
+
+__attribute__((naked)) ENTRY void save_next_frame(void)
+{
+    __asm__ volatile("mov r1,r10\n\tb save_redraw");
+}
+
+/* Stock discards one input poll on entry to the grid. */
 ENTRY void save_slot_prime(void)
 {
     input_slot_key();
@@ -419,7 +509,23 @@ ENTRY unsigned save_slot_key(void)
 {
     unsigned key=input_slot_key();
     if(!(HOME_PAD&0x2000)) PAUSE.save_wait_release=false;
+    if(key==0x10 || key==0x20 || key==0x40 || key==0x80) pause_wait();
     return key==0x2000 && PAUSE.save_wait_release?0:key;
+}
+
+static __attribute__((used)) bool confirm_overwrite(unsigned slot)
+{
+    if(slot<PAUSE_SLOTS && confirm_change((int)slot)) return true;
+    PAUSE.save_wait_release=(HOME_PAD&0x2000)!=0;
+    return false;
+}
+
+/* Rejoin the original writer only on explicit confirmation. Otherwise
+ * resubmit the untouched picker and resume its native input loop. */
+__attribute__((naked)) ENTRY void save_overwrite(void)
+{
+    __asm__ volatile("mov r0,r10\n\tbl confirm_overwrite\n\tcmp r0,#0\n\t"
+                     "ldreq pc,1f\n\tldr pc,2f\n\t1: .word 0x91f5c\n\t2: .word 0x91ce4");
 }
 
 __attribute__((naked)) ENTRY void save_slot_cancel(void)
@@ -434,14 +540,17 @@ static __attribute__((used)) void load_slot_frame(uint16_t *frame,unsigned w,uns
     if(PAUSE.replacement && w==640 && h==480 && pitch==1280 && frame && preview_rect()) {
         unsigned x=PAUSE_RECT[0], y=PAUSE_RECT[1], pw=PAUSE_RECT[2], ph=PAUSE_RECT[3];
         pause_wait();
-        if(PAUSE.menu) pause_list(frame,2);
+        slot_menu(frame,false,slot);
         if(slot>=0 && slot<PAUSE_SLOTS && PAUSE.thumb[slot]) {
             for(unsigned row=0;row<ph;++row)
                 COPY(frame+(y+row)*640+x,PAUSE.thumb[slot]+row*pw,pw*2);
         } else {
             settings_box(frame,x,y,x+pw,y+ph,0x10a4);
-            const char *label=slot<0?"NO SAVES":"NO PREVIEW";
-            unsigned chars=slot<0?8:10;
+            const char *label=slot<0 || slot>=PAUSE_SLOTS?(PAUSE.files?"NO VALID SAVES":"NO SAVES"):
+                !(PAUSE.files&(1u<<slot))?"EMPTY SLOT":
+                PAUSE.loadable&(1u<<slot)?"NO PREVIEW":"INVALID SAVE";
+            unsigned chars=0;
+            while(chars<14 && label[chars]) ++chars;
             unsigned scale=pw>=12*chars?2:1;
             settings_text(frame,x+(pw-6*scale*chars)/2,y+(ph-7*scale)/2,label,scale,0xad96);
         }
@@ -477,6 +586,7 @@ static __attribute__((naked,noinline)) int stock_load_menu_body(void)
 ENTRY int load_menu(void)
 {
     PAUSE.replacement=PAUSE_WIDTH==640 && PAUSE_HEIGHT==480 && shutdown_wait();
+    PAUSE.files=PAUSE.loadable=0;
     PAUSE.accept_ready=false;
     int result=stock_load_menu_body();
     release_thumbnails();
@@ -487,6 +597,7 @@ ENTRY int load_menu(void)
 ENTRY unsigned load_slot_key(void)
 {
     unsigned key=FN(0x86368,unsigned,void)();
+    refresh_stock_volume();
     if(!PAUSE.replacement) return key;
     if(!(HOME_PAD&0x2000)) PAUSE.accept_ready=true;
     if(key==0x2000 && !PAUSE.accept_ready) return 0;
@@ -541,12 +652,12 @@ ENTRY int controls_menu(void)
         unsigned *entry=map+player*6+order[focus];
         controls_draw(frame,player,focus,editing,selected,*entry);
         int battery=HOME_BATTERY;
-        unsigned key;
+        unsigned key, volume=hardware_volume();
         do {
             if(battery<0) FN(0x836b4,void,void)();
             FN(0x11f08,int,unsigned)(16000);
             key=settings_key_poll(&held);
-        } while(!key && battery==HOME_BATTERY);
+        } while(!key && battery==HOME_BATTERY && volume==hardware_volume());
         if(!key) continue;
         if(key==0x4000) {
             if(!editing) break;

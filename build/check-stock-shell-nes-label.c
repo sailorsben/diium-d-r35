@@ -1,4 +1,4 @@
-/* Verify only the visible NES platform label changes; the FC identity stays. */
+/* Exercise each actual platform text call, including the selected-file refresh. */
 #define main stock_audit_main
 #include "check-stock-snes-loader.c"
 #undef main
@@ -13,18 +13,23 @@ static int capture_text(void *frame,int x,int y,int size,unsigned ink,const char
 
 int main(int argc,char **argv)
 {
-    assert(argc==4);
+    assert(argc==2);
     map_vendor(argv[1]);
-    uintptr_t trampoline=strtoul(argv[2],NULL,16);
-    uintptr_t hook=strtoul(argv[3],NULL,16);
-    patch(trampoline,(uintptr_t)capture_text);
-    int (*text)(void *,int,int,int,unsigned,const char *)=(void *)hook;
-    *(int *)0x199990=7;
-    *(unsigned char *)0x1c4304=1;
-    assert(text(NULL,0,0,0,0,"FC")==42 && !strcmp(last_label,"NES"));
-    *(int *)0x199990=6;
-    assert(text(NULL,0,0,0,0,"FC")==42 && !strcmp(last_label,"FC"));
-    *(int *)0x199990=7;
-    assert(text(NULL,0,0,0,0,"FC Classic")==42 && !strcmp(last_label,"FC Classic"));
-    puts("PASS NES label changes only in the opened NES platform view");
+    patch(0x85c94,(uintptr_t)capture_text);
+    patch(0x11f74,(uintptr_t)strcmp);
+    const uintptr_t sites[]={0x89d64,0x8a4cc,0x86150};
+    for(unsigned i=0;i<3;++i) {
+        uint32_t branch=*(uint32_t *)sites[i];
+        assert(branch>>24==0xeb);
+        uintptr_t hook=sites[i]+8+((int32_t)(branch<<8)>>6);
+        int (*text)(void *,int,int,int,unsigned,const char *)=(void *)hook;
+        *(int *)0x199990=-1; /* the selector consumed the pending index */
+        char fc[]="FC", sfc[]="SFC";
+        assert(text(NULL,0,0,0,0,fc)==42 && !strcmp(last_label,"NES"));
+        assert(text(NULL,0,0,0,0,sfc)==42 && !strcmp(last_label,"SNES"));
+        assert(!strcmp(fc,"FC") && !strcmp(sfc,"SFC"));
+        assert(text(NULL,0,0,0,0,"FC Classic")==42 && !strcmp(last_label,"FC Classic"));
+        assert(text(NULL,0,0,0,0,"GBA")==42 && !strcmp(last_label,"GBA"));
+    }
+    puts("PASS NES and SNES system headers, secondary labels and original storage strings");
 }

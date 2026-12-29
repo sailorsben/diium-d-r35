@@ -34,13 +34,17 @@ static void game_power_panel(uint16_t *frame,unsigned choice,bool error)
         for(unsigned y=7;y<35;++y) COPY(frame+(POWER_Y+y)*640+306,
                                         S.power_art+y*POWER_W+229,28*2);
     pause_center(frame,181,30,0xffff,error?"Could not save state":"Turn off the handheld?");
-    pause_center(frame,216,20,0xc69b,error?"Your game is still paused. Try another slot.":"Save your place before turning off?");
+    const char *detail=choice==2?"Turn off without saving your progress?":
+        !error?"Save your place before turning off?":
+        S.power_write_error?"Could not write the file. Check the SD card.":
+        "This game could not create a save state.";
+    pause_center(frame,216,20,0xc69b,detail);
     static const unsigned starts[]={94,218,425}, widths[]={116,199,121};
-    static const char *const labels[]={"Cancel","Save & Power Off","Power Off"};
+    const char *const labels[]={error?"Back":"Cancel",error?"Retry save":"Save & Power Off","Power Off"};
     for(unsigned i=0;i<3;++i) {
         int w=pause_measure(frame,22,labels[i]);
         controls_shape(frame,starts[i],262,widths[i],38,8,edge,button);
-        pause_label(frame,starts[i]+((int)widths[i]-w)/2,258,22,0xffff,labels[i]);
+        pause_label(frame,starts[i]+((int)widths[i]-w)/2,260,22,0xffff,labels[i]);
     }
     dialog_highlight(frame,starts[choice],262,widths[choice],38);
     pause_center(frame,287,17,0xc69b,"Left / Right   Choose       A   Confirm       B   Cancel");
@@ -99,7 +103,7 @@ static bool power_modal(uint16_t *background,bool game,bool closing)
     S.power_frame=NULL;
     shutdown_release_art();
     COPY((void *)0x19bac4,clip,sizeof(clip));
-    DISP(background,640,480,1280);
+    if(!S.power_from_game && !S.power_action) DISP(background,640,480,1280);
     pause_wait();
     FN(0x164d58,void,void *)(frame);
     return true;
@@ -161,10 +165,11 @@ ENTRY int power_pause_menu(void)
 static int power_save_slot(const char *original)
 {
     S.power_action=GAME_POWER_ERROR;
+    S.power_write_error=false;
     char private_path[1024];
     const char *path=original;
     if(S.game.core) {
-        if(!state_path(private_path,original)) return 0;
+        if(!state_path(private_path,original)) { S.power_write_error=true; return 0; }
         path=private_path;
     }
     if(!STOCK_HANDLE) return 0;
@@ -187,7 +192,10 @@ static int power_save_slot(const char *original)
             COPY(source,thumb,pixels*2);
             ok=compress(out+4+bound,&image_bound,source,STOCK_THUMB_BYTES)==0;
         } else image_bound=0;
-        if(ok) ok=save_config_bytes(path,out,4+bound+image_bound);
+        if(ok) {
+            ok=save_config_bytes(path,out,4+bound+image_bound);
+            S.power_write_error=!ok;
+        }
     }
     FREE(out);
     FREE(source);
@@ -211,9 +219,11 @@ static unsigned power_pause_action(void)
         if(HOME_MODE==8) FN(0x9a650,int,void)();
         else FN(0x91818,int,void)();
         if(S.power_action==GAME_POWER_SAVED) S.power_action=GAME_POWER_EXIT;
-        else if(S.power_action==GAME_POWER_ERROR || S.power_action==GAME_POWER_REOPEN)
+        else if(S.power_action==GAME_POWER_ERROR || S.power_action==GAME_POWER_REOPEN) {
+            S.power_from_game=resume;
             power_modal(STOCK_UI_FRAME,true,false);
-        else S.power_action=GAME_POWER_NONE;
+            S.power_from_game=false;
+        } else S.power_action=GAME_POWER_NONE;
     }
     if(resume || S.power_action==GAME_POWER_EXIT) {
         PAUSE.menu=false;

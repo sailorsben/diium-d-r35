@@ -85,6 +85,7 @@ struct overlay {
     unsigned power_pending;
     bool power_down, power_from_game, power_in_pause, power_after_game;
     uint8_t power_action;
+    bool power_write_error;
 #endif
 #endif
 };
@@ -101,6 +102,8 @@ enum game_power_action { GAME_POWER_NONE, GAME_POWER_SAVE, GAME_POWER_EXIT,
 static unsigned power_pause_action(void);
 static int power_save_slot(const char *path);
 static unsigned hardware_volume(void);
+static void refresh_stock_volume(void);
+static bool pause_menu_active(void);
 static void settings_reset_text_clip(void);
 static void menu_button(uint16_t *frame,unsigned x,unsigned y,unsigned button);
 static void menu_blend_pixel(uint16_t *pixel,uint16_t ink,unsigned alpha)
@@ -937,6 +940,7 @@ static bool launcher_escape(unsigned keys)
 ENTRY unsigned launcher_menu_key(void)
 {
     unsigned keys=FN(0x86368,unsigned,void)();
+    refresh_stock_volume();
     return launcher_escape(keys)?0x4000:keys;
 }
 #endif
@@ -1251,8 +1255,15 @@ ENTRY void stock_menu_music(unsigned channel,const struct sound *original)
 #include "stock-shell-settings-icons.h"
 #include "stock-shell-input.h"
 #include "stock-shell-home.h"
+/* Keep the menu painters compact inside the fixed loader segment. */
+#pragma GCC push_options
+#pragma GCC optimize ("Os")
 #include "stock-shell-pause.h"
+#pragma GCC pop_options
 #include "stock-shell-music.h"
+#pragma GCC push_options
+#pragma GCC optimize ("Os")
 #include "stock-shell-settings.h"
+#pragma GCC pop_options
 #include "stock-shell-global-power.h"
 #endif

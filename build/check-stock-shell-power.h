@@ -57,6 +57,9 @@ static void *power_symbol(void *handle,const char *name)
 static void power_display(const void *pixels,unsigned w,unsigned h,size_t pitch)
 {
     assert(w==640 && h==480 && pitch==1280);
+    /* Direct Game -> Power -> B must never submit the Pause canvas.
+     * The picker in this test only exercises the save writer. */
+    if(inside_core && !already_paused && !simulate_igs) assert(pixels!=settings);
     if(pixels!=settings) {
         ++power_frames;
         if(capture_name) {
@@ -161,8 +164,12 @@ static int verify_global_power(void)
     const unsigned error[]={0,RIGHT,A,0,B,0};
     f=fopen(slot_name,"wb");assert(f && fputs("old",f)>=0 && !fclose(f));
     for(picker_mode=1;picker_mode<=3;++picker_mode) {
+        capture_name=picker_mode==1?"power-core":picker_mode==3?"power-write":NULL;
+        power_frames=0;
         rename_fails=picker_mode==3;
         play_power(picker_mode==2?save:error,picker_mode==2?4:6,0);
+        assert(power_frames==(picker_mode==2?2:3));
+        capture_name=NULL;
         char old[4]={0};f=fopen(slot_name,"rb");
         assert(f && fread(old,1,4,f)==3 && !strcmp(old,"old") && !fclose(f));
     }

@@ -11,7 +11,7 @@ from PIL import Image, ImageDraw, ImageFont
 PANEL = "#101c2c"
 TEXT = "#f1f5fa"
 HOME_PROMPTS = (("START", "Settings"), ("SELECT", "Favorites"), ("X", "Search"),
-                ("Y", "Recent"), ("A", "Open"), ("ESC", "Power"))
+                ("Y", "History"), ("A", "Open"), ("ESC", "Power"))
 LIST_PROMPTS = (("D-pad", "Move"), ("A", "Open"), ("B", "Back"), ("L2", "Favorites"))
 GAME_FOOTER = (324, 370, 628, 466)
 SCALE = 4

@@ -204,6 +204,7 @@ static void input_menu_note(enum input_stage stage)
 ENTRY unsigned input_slot_key(void)
 {
     unsigned key=FN(0x86368,unsigned,void)();
+    refresh_stock_volume();
     input_menu_note(SLOT_INPUT);
     return key;
 }

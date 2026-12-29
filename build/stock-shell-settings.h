@@ -386,7 +386,12 @@ static void draw_settings(void)
         if(value) {
             unsigned *clip=(unsigned *)0x19bac4;
             clip[2]=569-gutter;
-            settings_label(frame,387-gutter,y+7,23,ink,value);
+            unsigned start=387-gutter;
+            if(row==ROW_LANGUAGE) {
+                int width=pause_measure(frame,23,value);
+                if(width>179 && width<=270) start=566-gutter-width;
+            }
+            settings_label(frame,start,y+7,23,ink,value);
             clip[2]=640;
         }
         if(row!=ROW_BRIGHTNESS && row!=ROW_VOLUME)
@@ -429,7 +434,7 @@ static void scan_music_files(void)
           (entry=FN(0x11b78,struct dirent *,DIR *)(dir))) {
         if((entry->d_type!=DT_REG && entry->d_type!=DT_UNKNOWN) || !music_filename(entry->d_name)) continue;
         unsigned n=0;
-        while(entry->d_name[n]) ++n;
+        while(n<MUSIC_NAME_MAX && entry->d_name[n]) ++n;
         COPY(SETTINGS.tracks[SETTINGS.track_count++],entry->d_name,n+1);
     }
     FN(0x11bcc,int,DIR *)(dir);
@@ -448,12 +453,27 @@ static void scan_music_files(void)
 static void settings_filename(uint16_t *frame,unsigned x,unsigned y,unsigned size,unsigned width,
                               uint16_t color,const char *name)
 {
-    char label[47];
+    /* The stock renderer understands Latin-1 and three-byte UTF-8. Never
+     * feed it a partial sequence, even when shortening a long title. */
+    char label[132];
+    const unsigned char *src=(const unsigned char *)name;
     unsigned i=0, at=0;
-    while(i<sizeof(label)-4 && name[at]) {
-        unsigned char c=name[at++];
-        label[i++]=c<128?(char)c:'?';
-        while(((unsigned char)name[at]&0xc0)==0x80) ++at;
+    while(i<sizeof(label)-6 && src[at]) {
+        unsigned c=src[at++];
+        if(c<128) label[i++]=c;
+        else if((c==0xc2 || c==0xc3) && (src[at]&0xc0)==0x80) {
+            label[i++]=c;
+            label[i++]=src[at++];
+        } else if((c&0xf0)==0xe0 && (src[at]&0xc0)==0x80 &&
+                  (src[at+1]&0xc0)==0x80 && (c!=0xe0 || src[at]>=0xa0) &&
+                  (c!=0xed || src[at]<0xa0)) {
+            label[i++]=c;
+            label[i++]=src[at++];
+            label[i++]=src[at++];
+        } else {
+            label[i++]='?';
+            while((src[at]&0xc0)==0x80) ++at;
+        }
     }
     label[i]=0;
     /* The stock font reports the right edge. An empty vertical clip measures
@@ -462,7 +482,7 @@ static void settings_filename(uint16_t *frame,unsigned x,unsigned y,unsigned siz
     clip[1]=480;
     if(name[at] || settings_label(frame,0,y,size,color,label)>(int)width) {
         do {
-            if(i) --i;
+            if(i) do { --i; } while(i && ((unsigned char)label[i]&0xc0)==0x80);
             label[i]='.'; label[i+1]='.'; label[i+2]='.'; label[i+3]=0;
         } while(i && settings_label(frame,0,y,size,color,label)>(int)width);
     }
@@ -496,8 +516,13 @@ static void music_picker(void)
                 MUSIC.mode==MUSIC_MP3 && !STRCMP(SETTINGS.tracks[i-2],MUSIC.name);
             if(active) settings_label(SETTINGS.frame,494,y+8,20,settings_accent(),"Selected");
             else if(i==0) settings_label(SETTINGS.frame,494,y+8,20,0xbdf7,"Built-in");
-            if(i>=2) settings_filename(SETTINGS.frame,88,y+5,26,active?394:495,
-                                       0xffff,SETTINGS.tracks[i-2]);
+            if(i>=2) {
+                /* Distinguish even identical truncated or missing glyphs. */
+                char number[]={'0'+(i-1)/10,'0'+(i-1)%10,0};
+                settings_label(SETTINGS.frame,88,y+8,20,0xbdf7,number);
+                settings_filename(SETTINGS.frame,122,y+5,26,active?360:461,
+                                  0xffff,SETTINGS.tracks[i-2]);
+            }
         }
         screen_scroll(SETTINGS.frame,top,total,0);
         if(!SETTINGS.track_count)
@@ -685,8 +710,8 @@ static bool launcher_settings(bool from_classic)
     SETTINGS.message=NULL;
     read_music_setting();
     unsigned held=HOME_PAD|(from_classic?8:0), locale=LOCALE;
-    launcher_menu_key();
     own_menu_battery(true);
+    launcher_menu_key();
     draw_settings();
     for(;;) {
         settings_idle();

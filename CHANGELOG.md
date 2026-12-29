@@ -1,5 +1,23 @@
 # Changelog
 
+## Keep launcher labels, overlays and save prompts consistent
+
+NES and SNES now use their English names throughout the platform list.
+Classic keeps the original battery position and improves selected-row
+contrast. New uses a narrow vertical volume meter on crowded screens.
+The meter clears when its timeout expires, including in a stationary menu.
+The Y shortcut reads History to match its destination.
+
+Save and Load retain the six pause rows and show the selected slot and
+available actions. An occupied slot with an unreadable thumbnail shows
+NO PREVIEW. Reset and Overwrite open on Cancel and require a separate
+confirmation. The in-game power dialog opens directly over the game and
+explains whether state creation or writing the file failed.
+
+Settings fits the full Brazilian Portuguese label. The music list renders
+supported accented and Japanese names and numbers custom tracks.
+See the [launcher audit](docs/launcher-ui-review.md) for validation limits.
+
 ## Open Power Off from the launcher or a running game
 
 A tap of the physical power button opens the shutdown dialog in either theme.

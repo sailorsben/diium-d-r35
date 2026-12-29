@@ -15,19 +15,26 @@ static unsigned load_case, load_frames, key_index, loaded_slot;
 static const char *fixture_dir;
 static const unsigned *save_keys;
 static unsigned save_count, save_frames, occupied, overwrite_prompts;
+static bool offers_load;
 
 static void no_preview(void) {}
-static void text_run(void *target, int x, int y, int height, unsigned color, const char *text)
+static int text_run(void *target, int x, int y, int height, unsigned color, const char *text)
 {
     assert(text && *text);
-    (void)target; (void)x; (void)y; (void)height; (void)color;
+    if(!strcmp(text,"A Load    B Back")) offers_load=true;
+    (void)target; (void)y; (void)height; (void)color;
+    return x+10*strlen(text);
 }
 
 static void display(void *buffer, unsigned width, unsigned height, unsigned stride)
 {
     assert(width==WIDTH && height==HEIGHT && stride==STRIDE);
     if(save_keys) {
-        assert(buffer==frame);
+        if(buffer!=frame) {
+            assert(save_frames && occupied);
+            ++overwrite_prompts;
+            return;
+        }
         if(!save_frames) {
             assert(key_index==0);
             const int (*origins)[6]=(void *)0x19a61c;
@@ -47,6 +54,9 @@ static void display(void *buffer, unsigned width, unsigned height, unsigned stri
         assert(buffer==frame);
         unsigned slot=load_case==0?2:load_case==1?1:6;
         if(load_case==0 && load_frames) slot=load_frames==1?5:4;
+        if(load_case==2 && load_frames) slot=0;
+        assert(offers_load==(slot==1 || slot==2 || slot==4));
+        offers_load=false;
         assert(frame[92][350]==(slot==2?0xf800:slot==4?0x07e0:0x10a4));
         if(slot<6) {
             const int (*origins)[6]=(void *)0x19a61c;
@@ -89,9 +99,9 @@ static unsigned read_joy(void)
     }
     const unsigned browse[]={0,0x2000,0,0x40,0x80,0x2000};
     const unsigned load_now[]={0,0x2000,0,0x2000};
-    const unsigned cancel[]={0,0x4000};
+    const unsigned cancel[]={0,0x20,0,0x4000};
     const unsigned *keys=load_case==0?browse:load_case==1?load_now:cancel;
-    unsigned count=load_case==0?6:load_case==1?4:2;
+    unsigned count=load_case==0?6:4;
     assert(key_index<count);
     unsigned event=keys[key_index++];
     accept_held=event==0x2000;
@@ -164,8 +174,6 @@ static FILE *open_state(const char *path,const char *mode)
     return fopen(fixture,mode);
 }
 
-static void popup(void) { ++overwrite_prompts; }
-
 static void save_sequence(unsigned present,const unsigned *keys,unsigned count,
                           unsigned expected_slot,unsigned prompts)
 {
@@ -183,19 +191,24 @@ static void verify_save_focus(void)
     static uint16_t sample[153600/2];
     preview=sample;
     *(void **)(GOT+0x39c)=&preview;
-    patch(0x8af08,(uintptr_t)popup); patch(0x8b23c,(uintptr_t)no_preview);
+    patch(0x164abc,(uintptr_t)malloc); patch(0x164d58,(uintptr_t)free);
+    patch(0x11f08,(uintptr_t)wait_menu);
     patch(0xa37b0,(uintptr_t)visit_slot); patch(0x11be4,(uintptr_t)quiet);
     const unsigned direct[]={A,A,0,A};
     const unsigned move[]={A,0,RIGHT,A};
     const unsigned back[]={A,A,B};
-    const unsigned overwrite[]={A,A,0,A,A,A,0,A};
+    const unsigned overwrite[]={A,A,0,A,A,A,0,RIGHT,0,A};
+    const unsigned default_cancel[]={A,0,A,0,A,A,0,B};
+    const unsigned corrupt[]={A,0,RIGHT,0,A,0,B,B};
     const unsigned cancel_overwrite[]={A,0,A,A,0,B,B};
     write_slot(0,0x4210,false);
     save_sequence(0, direct,4,0,0);
     save_sequence(4, direct,4,0,0);
     save_sequence(1, move,4,1,0);
     save_sequence(0, back,3,6,0);
-    save_sequence(1, overwrite,8,0,1);
+    save_sequence(1, overwrite,10,0,2);
+    save_sequence(1, default_cancel,8,6,1);
+    save_sequence(2, corrupt,8,6,1);
     save_sequence(1, cancel_overwrite,7,6,1);
     puts("PASS Save State focuses the first slot before input, immediate save, navigation, cancel and overwrite guard");
 }
@@ -239,7 +252,7 @@ static void verify_load_slots(void)
         loaded_slot=6;
         int result=load_menu();
         assert(result==(load_case==2) && loaded_slot==(load_case==0?4:load_case==1?1:6));
-        assert(load_frames==(load_case==0?3:1));
+        assert(load_frames==(load_case==0?3:load_case==1?1:2));
     }
     checking_load=false;
     puts("PASS Load State selects the first save, ignores held A, refreshes preview and lets B cancel an empty grid");
@@ -272,6 +285,7 @@ int main(int argc, char **argv)
     *(void **)(GOT+0x304)=keymap;
     *(void **)(GOT+0x39c)=&preview;
     verify_save_slots();
+    *(unsigned char *)(0x1c4400+32)=1; /* real six-row pause menu is active */
     verify_load_slots();
     verify_save_focus();
     free(game_art);

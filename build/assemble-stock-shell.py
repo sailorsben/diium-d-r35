@@ -78,15 +78,20 @@ GRID_PATCHES = {
     0x863B8: (0xE49E0004, "input_menu_direction"),
     0xA4554: (0xEBFFFC3E, "input_game_frame"),
     0x91C18: (0xEB00528E, "save_first_frame"),
+    0x91A4C: (0xEBFE00A3, "save_slot_probe"),
+    0x91F74: (0xEB0051B7, "save_next_frame"),
     0x91C30: (0xEBFFD1CC, "save_slot_prime"),
     0x91C94: (0xEBFFD1B3, "save_slot_key"),
     0x91C98: (0xE3500040, "save_slot_cancel"),
-    0x9224C: (0xEBFFD045, "save_slot_prime"),
-    0x92270: (0xEBFFD03C, "save_slot_key"),
+    0x92100: (0xE59F7314, "save_overwrite"),
     0x91D9C: (0xEB004683, "input_save_slot"),
     0x892A4: (0xEB006941, "input_save_slot"),  # default-slot shortcut
-    # Intercept visible platform text without changing FC save/directory names.
-    0x85C94: (0xE92D4FF0, "launcher_text"),
+    # Only mui_type's heading and mui_DisplayLine_t's system tag. The
+    # carousel index has already been consumed by the time either draws.
+    0x89D64: (0xEBFFEFCA, "launcher_text"),
+    0x8A4CC: (0xEBFFEDF0, "launcher_text"),
+    0x86150: (0xEBFFFECF, "launcher_text"),
+    0x860BC: (0xEBFFFEF4, "launcher_selected_title"),
     # Keep the full NES picture, including FF2's rightmost battle columns.
     0xA2FC8: (0xE92D4070, "launcher_environment"),
     0xA5058: (0xE92D4070, "launcher_nes_load"),
@@ -251,7 +256,7 @@ def assemble(vendor, core, out, native_audio=False, vesper=False, grid=False):
             delta = symbols[target] - address - 8
             if delta % 4 or not -(1 << 25) <= delta < 1 << 25:
                 raise ValueError(f"branch out of range: {target}")
-            branch = (0xEA000000 if address in (0x13E30, 0x13FD0, 0x85C94, 0x86368, 0x863B8, 0x91050, 0x8F5C0, 0xA2FC8, 0xA5058, 0xA6658) else
+            branch = (0xEA000000 if address in (0x13E30, 0x13FD0, 0x86368, 0x863B8, 0x91050, 0x92100, 0x8F5C0, 0xA2FC8, 0xA5058, 0xA6658) else
                       0xEB000000 if address in GRID_PATCHES or address==0x914AC else old & 0xFF000000)
             target = branch | ((delta >> 2) & 0xFFFFFF)
         struct.pack_into("<I", data, address-0x10000, target)

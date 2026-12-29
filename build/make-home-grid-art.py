@@ -24,10 +24,7 @@ PREVIEW_LABELS = (
 # The reviewed mockup puts SNES and GBA first. Preserve those artwork assets
 # while laying out the physical launcher in Nintendo release order.
 TILE_ORDER = (1, 0, 2, 3, 6, 5, 4, 7, 8, 9, 10, 11)
-SHORTCUTS = (
-    ("START", "Settings"), ("SELECT", "Favorites"), ("X", "Search"),
-    ("Y", "Recent"), ("A", "Open"), ("ESC", "Power"),
-)
+SHORTCUTS = FOOTER_ART["HOME_PROMPTS"]
 
 
 def rgb565(image):
