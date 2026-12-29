@@ -1,13 +1,14 @@
 # Device findings
 
-**Launcher UI replay, pending physical review.** The two native list-heading
+**Launcher UI installed, pending physical review.** The two native list-heading
 calls and the secondary platform label draw after the selector has consumed
 the requested system. Both themes now say NES and SNES on the tested
 catalogs. The selected Classic row and the volume and battery overlays
 were checked on the actual 640 × 480 output buffers. The direct-game power
 path no longer submits a pause frame around the prompt. See
 [launcher UI review](launcher-ui-review.md) for evidence, limitations and
-the next handheld checks. This candidate has not been installed.
+the next handheld checks. Both launcher paths and the Home grid matched the
+approved build on card readback. The other 2,218 files retained their hashes.
 
 **Physical power button, 2026-11-21.** Home previously polled the power status
 register only while displaying the New grid. The startup config hook now maps

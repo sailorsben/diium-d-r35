@@ -3,7 +3,8 @@
 The local candidate uses the pinned stock ARM frontend with the Vesper launcher
 and Home grid. The review used two builds of the same source with identical
 launcher bytes. The second run included the updated Home footer. The card
-was left untouched. The private captures and vendor data stay out of Git.
+was left untouched during review. The private captures and vendor data stay
+out of Git.
 
 ## What changed
 
@@ -73,10 +74,19 @@ address from the matching loader ELF. The pause fixture takes the executable,
 game artwork and a disposable scratch directory. Use the pinned stock inputs
 and a separate test directory for every run.
 
+## Approved card installation
+
+After approval, the collector preserved progress and logs in private storage.
+The installation retained rollback copies of the three changed files. Both
+launcher paths and the Home grid matched the reviewed build from `484a6d4`
+by SHA-256 on readback. The other 2,218 files retained their preinstall
+hashes, including the saves, ROMs, emulator cores, settings and startup files.
+Read-only FAT32 checks passed before and after installation. No firmware
+update or one-boot test was armed.
+
 ## Next device check
 
-After preview approval, preserve the returned progress and logs before
-installing the matching launcher and Home grid. Check the LCD edge at full
+Boot the handheld with the updated card. Check the LCD edge at full
 volume on Search and on slot 3, wait for the meter to disappear without a
 key press, then switch themes and check the Classic battery and count.
 Open both lists and watch a long title. Cancel Reset and Overwrite, tap
