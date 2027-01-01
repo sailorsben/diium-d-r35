@@ -1,5 +1,16 @@
 # Investigation history and negative results
 
+## Separate FF2 world-map saves from emulator snapshots
+
+The previous launcher accepted a world-map save in the game. A second
+process had four empty slots. Copying every valid slot change is unsafe.
+FF2 exchanges the live and saved parties while previewing an overwrite,
+so even an unconfirmed party can have a valid checksum. The new route
+matches the confirmed copy and excludes unrelated WRAM changes. A town
+snapshot correctly elicited FF2's world-map restriction during testing.
+Use an overworld fixture for new saves. A town snapshot may still contain
+a recoverable earlier cartridge slot. [Reproduction](ff2-cartridge-saves.md).
+
 ## Decode the existing save previews - 2026-11-13
 
 The vendor Load State loop begins with no active slot. It also seeks four

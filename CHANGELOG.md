@@ -1,5 +1,13 @@
 # Changelog
 
+## Preserve FF2 world-map saves on a fresh launch
+
+The NES launcher now stores the four native Chaos Rush 2.2b slots separately
+from the pause menu's Save State files. A confirmed save survives a fresh
+core process. Canceling an overwrite or loading an older state leaves the
+file alone. [Recovery and ARM checks](docs/ff2-cartridge-saves.md) cover
+the local build. Installation and physical verification are pending.
+
 ## Keep launcher labels, overlays and save prompts consistent
 
 NES and SNES now use their English names throughout the platform list.

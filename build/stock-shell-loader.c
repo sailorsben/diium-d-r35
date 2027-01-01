@@ -346,10 +346,18 @@ static void snes_tick(void)
     s->skip=0;
 }
 
+#ifdef D35_HOME_GRID
+static void *nes_resolve_run(void *core,void *run);
+#endif
+
 ENTRY void *stock_resolve_run(void *core, const char *symbol)
 {
     if(core==S.game.core && (S.game.auto_skip || S.game.audio)) return snes_tick;
+#ifdef D35_HOME_GRID
+    return nes_resolve_run(core,SYM(core,symbol));
+#else
     return SYM(core,symbol);
+#endif
 }
 
 /* With an audio owner, its playable reserve gates production. The vendor

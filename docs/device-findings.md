@@ -1,5 +1,11 @@
 # Device findings
 
+**FF2 cartridge saves, local build.** A world-map Save reached FCEUmm's
+battery RAM, but the previous NES route had no persistence for that RAM.
+All four slots pass cold Continue on the patched ARM route. An archived
+slot also resumed on the world map. The card was unavailable for checking
+current progress or installing the fix. See [FF2 saves](ff2-cartridge-saves.md).
+
 **Launcher UI installed, pending physical review.** The two native list-heading
 calls and the secondary platform label draw after the selector has consumed
 the requested system. Both themes now say NES and SNES on the tested

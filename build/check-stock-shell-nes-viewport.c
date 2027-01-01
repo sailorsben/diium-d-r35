@@ -43,10 +43,14 @@ static const void *scaler_source;
 static uint16_t display_canvas[640*480];
 static const char *input_replay;
 static const char *power_slot;
+static const char *battery_test;
+static const char battery_path[]="/usr/retro/d35-launcher1/ff2-chaos-rush-2.2b-slots.sav";
+static unsigned publications;
 static unsigned active_pin, second_pin;
 
 static int viewport_access(const char *path,int mode)
 {
+    if(battery_test && !strcmp(path,battery_path)) return access("bank",mode);
     /* This fixture owns only the viewport receipt. The input fixture
      * independently exercises the diagnostic writer and its contents. */
     if(!strcmp(path,"/usr/retro/d35-launcher1/dpad-overlaps.log")) return 0;
@@ -131,6 +135,11 @@ static void verify_scaler(const char *path)
 
 static FILE *open_nes_rom(const char *path,const char *mode)
 {
+    if(battery_test && !strcmp(path,battery_path)) return fopen("bank",mode);
+    if(battery_test && !strncmp(path,battery_path,sizeof(battery_path)-1)) {
+        assert(!strcmp(path+sizeof(battery_path)-1,".tmp") && !strcmp(mode,"wb"));
+        return fopen("bank.tmp",mode);
+    }
     if(power_slot && !strncmp(path,power_slot,strlen(power_slot))) return fopen(path,mode);
     if(!strcmp(path,device_rom)) {
         assert(!strcmp(mode,"rb"));
@@ -162,6 +171,13 @@ static int close_nes_file(FILE *file)
 
 static int publish_receipt(const char *old,const char *new)
 {
+    if(battery_test && !strcmp(new,battery_path)) {
+        assert(!strncmp(old,battery_path,sizeof(battery_path)-1));
+        assert(!strcmp(old+sizeof(battery_path)-1,".tmp"));
+        if(getenv("D35_REJECT_SLOT_WRITE")) return -1;
+        ++publications;
+        return rename("bank.tmp","bank");
+    }
     if(power_slot && !strcmp(new,power_slot)) return rename(old,new);
     assert(!strcmp(old,receipt_temp) && !strcmp(new,receipt_path) && receipt[0]);
     receipt_published=true;
@@ -424,6 +440,8 @@ static void replay_opening_battle(void (*run)(void),const struct retro_system_av
     }
 }
 
+#include "check-stock-shell-ff2.h"
+
 static void replay_nes(void)
 {
     void (*run)(void)=dlsym(nes_core,"retro_run");
@@ -434,7 +452,8 @@ static void replay_nes(void)
     printf("option=%s reported=%ux%u ",overscan_value,
            av.geometry.base_width,av.geometry.base_height);
 
-    if(input_replay) replay_state_input(run);
+    if(battery_test) replay_ff2_slots();
+    else if(input_replay) replay_state_input(run);
     else replay_opening_battle(run,&av);
     void (*unload)(void)=dlsym(nes_core,"retro_unload_game");
     void (*deinit)(void)=dlsym(nes_core,"retro_deinit");
@@ -453,6 +472,8 @@ int main(int argc, char **argv)
     core_path=argv[2];
     rom_path=argv[3];
     input_replay=getenv("D35_INPUT_REPLAY");
+    battery_test=getenv("D35_FF2_SLOTS_TEST");
+    assert(!battery_test || (!input_replay && !getenv("D35_POWER_SLOT")));
     power_slot=getenv("D35_POWER_SLOT");
     map_vendor(argv[1]);
     patch(FRAME_FLASH,(uintptr_t)frame_flash);
@@ -485,6 +506,8 @@ int main(int argc, char **argv)
     patch(0x11df4,(uintptr_t)fileno);
     patch(0x11b18,(uintptr_t)fsync);
     patch(0x11ecc,(uintptr_t)memcpy);
+    patch(0x11fc8,(uintptr_t)memcmp);
+    patch(0x11c20,(uintptr_t)puts);
     patch(0x164abc,(uintptr_t)allocate_trim);
     patch(0x164d58,(uintptr_t)release_trim);
     if(trim_edges) *(void **)0x1b81a8=&driver_token;
@@ -502,7 +525,7 @@ int main(int argc, char **argv)
         assert(!strcmp(receipt,expected));
         printf("%s",receipt);
     }
-    verify_scaler(argv[4]);
+    if(!battery_test) verify_scaler(argv[4]);
     FILE *output=fopen(argv[6],"wb");
     assert(output && fwrite(last_frame,sizeof(*last_frame),width*height,output)==width*height);
     assert(!fclose(output) && !dlclose(nes_core));

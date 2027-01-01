@@ -15,6 +15,8 @@ static void settings_confirm_sound(void);
 
 struct nes_viewport {
     bool active, overscan_disabled;
+    bool ff2;
+    struct ff2_battery *battery;
     unsigned width, height, pitch;
     uint16_t *trim_buffers;
     void (*wait_display)(void);
@@ -181,6 +183,8 @@ ENTRY bool launcher_environment(unsigned cmd,void *data)
     return stock_environment(cmd,data);
 }
 
+#include "stock-shell-ff2.h"
+
 __attribute__((naked)) static int stock_nes_load(const char *path __attribute__((unused)),
                                                  unsigned type __attribute__((unused)))
 {
@@ -193,6 +197,7 @@ static void open_chaos_rush_viewport(const char *path)
     for(const char *p=path;*p;++p)
         if(*p=='/') name=p+1;
     if(STRCMP(name,"Final Fantasy II - Chaos Rush 2.2b.nes")) return;
+    HOME.nes.ff2=true;
     input_begin();
     void *driver=VAR(0x1b81a8,void *);
     if(driver) HOME.nes.wait_display=SYM(driver,"WaitDisp");
@@ -208,6 +213,8 @@ ENTRY int launcher_nes_load(const char *path,unsigned type)
     HOME.nes.active=true;
     open_chaos_rush_viewport(path);
     int result=stock_nes_load(path,type);
+    /* The vendor loop has already unloaded the core. Only use owned bytes. */
+    ff2_battery_close();
     save_dpad_overlaps();
     HOME.nes.active=false;
     if(HOME.nes.trim_buffers) {
